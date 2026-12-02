@@ -95,6 +95,7 @@ td input,td select{min-height:38px;padding:5px 8px}
     <a href="#pipeline">My pipeline</a>
     <a href="#jobs">Jobs</a>
     <a href="#reports">Reports</a>
+    <a href="#history">History</a>
     <a href="#team">Team &amp; settings</a>
   </nav>
   <span id="mode">Loading…</span>
@@ -183,18 +184,101 @@ function schedule(){
 }
 
 /* ---------- persistence: SharePoint lists via store.js ---------- */
-const q={};let pending=0;
-function enqueue(key,fn){
-  if(!db||readOnly)return;
-  pending++;
-  q[key]=(q[key]||Promise.resolve()).then(fn).catch(e=>{
-    if(e&&e.status===403){readOnly=true;toast('You have read-only access to the SharePoint site — ask the site owner for edit rights.');render()}
-    else toast('Could not save: '+((e&&e.message)||'error'));
-  }).finally(()=>pending--);
+const q={},failed=new Map();let pending=0,savedAt=null;
+/* Every change is saved as soon as it is made. A save that fails stays listed until it succeeds. */
+async function attempt(fn){
+  for(let i=0;;i++){
+    try{return await fn()}
+    catch(e){if(i>=3||!e||(e.status!==429&&e.status!==503))throw e;await new Promise(r=>setTimeout(r,2000*(i+1)))}
+  }
 }
-const saveJob=j=>{const c=clone(j);enqueue('job:'+j.id,()=>Store.saveJob(c))};
-const del=path=>{const id=path.split('/')[1];enqueue('job:'+id,()=>Store.deleteJob(id))};
-const saveCfg=()=>{const c=clone(cfg);enqueue('cfg',()=>Store.saveCfg(c))};
+function enqueue(key,fn,logs){
+  if(!db||readOnly)return;
+  const earlier=failed.get(key);if(earlier){logs=earlier.logs.concat(logs||[]);failed.delete(key)}
+  logs=logs||[];
+  pending++;setMode();
+  q[key]=(q[key]||Promise.resolve()).then(()=>attempt(fn)).then(async()=>{
+    savedAt=new Date();
+    for(const entry of logs){try{await attempt(()=>Store.addLog(entry));logCache=null}catch(e){toast('Saved, but the change log could not be updated')}}
+  }).catch(e=>{
+    if(e&&e.status===403){readOnly=true;toast('You have read-only access to the SharePoint site — ask the site owner for edit rights.');render()}
+    else{failed.set(key,{fn,logs});toast('Could not save: '+((e&&e.message)||'error'))}
+  }).finally(()=>{pending--;setMode()});
+}
+function retryFailed(){const list=[...failed];failed.clear();list.forEach(([k,v])=>enqueue(k,v.fn,v.logs))}
+function setMode(){
+  const m=$('#mode');if(!db){m.textContent='';return}
+  const who=Store.userName?' · '+esc(Store.userName):'';
+  m.innerHTML=readOnly?'Read only':pending?'Saving…'+who:failed.size?'<span style="color:var(--idle)">Not saved</span> <button class="sm warn" id="retry">Retry</button>':(savedAt?'All changes saved '+pad(savedAt.getHours())+':'+pad(savedAt.getMinutes()):'Synced to SharePoint')+who;
+}
+addEventListener('beforeunload',e=>{if(pending||failed.size){e.preventDefault();e.returnValue=''}});
+
+/* ---------- change log: each save is compared with the last known copy ---------- */
+let snapJobs=new Map(),snapCfg=null,logCache=null,logLoading=false,logError='',logQuery='';
+function snapshot(){snapJobs=new Map(jobs.map(j=>[j.id,clone(j)]));snapCfg=clone(cfg)}
+const who=id=>!id?'Auto':(person(id)||snapCfg?.people.find(p=>p.id===id))?.name||'removed person';
+const STL={todo:'To do',doing:'In progress',done:'Done'};
+const val=v=>v===''||v==null?'none':v;
+const fieldDiff=(a,b,fields)=>fields.filter(([k])=>String(a[k]??'')!==String(b[k]??'')).map(([k,l,f])=>`${l}: ${val(f?f(a[k]):a[k])} → ${val(f?f(b[k]):b[k])}`);
+function jobChanges(a,b){
+  if(!a)return[`Job added: ${b.name}${b.site?', client '+b.site:''}${b.mw!=null?', '+b.mw+' MW':''}, ${b.pr||'Normal'} priority${b.due?', due '+b.due:''}`];
+  const out=fieldDiff(a,b,[['name','Name'],['site','Client'],['pr','Priority'],['due','Due date'],['mw','DC capacity (MW)']]);
+  const old=new Map(a.tasks.map(t=>[t.id,t])),cur=new Map(b.tasks.map(t=>[t.id,t]));
+  const stepName=id=>(cur.get(id)||old.get(id))?.name||'step in another job';
+  b.tasks.forEach(t=>{
+    const o=old.get(t.id);if(!o){out.push('Step added: '+t.name);return}
+    const d=fieldDiff(o,t,[['st','status',v=>STL[v]||v],['h','hours'],['who','owner',who],['mach','remote PC',who]]);
+    const deps=x=>(x.deps||[]).map(stepName).sort().join(', ');
+    if(deps(o)!==deps(t))d.push(`starts after: ${val(deps(o))} → ${val(deps(t))}`);
+    if(d.length)out.push(t.name+' — '+d.join('; '));
+  });
+  a.tasks.forEach(t=>{if(!cur.has(t.id))out.push('Step deleted: '+t.name)});
+  return out;
+}
+function cfgChanges(a,b){
+  if(!a)return[];
+  const out=[];
+  const list=(x,y,key,label,fields)=>{
+    const old=new Map(x.map(i=>[i[key],i])),cur=new Set(y.map(i=>i[key]));
+    y.forEach(i=>{const o=old.get(i[key]);if(!o){out.push(label+' added: '+i.name);return}const d=fieldDiff(o,i,fields);if(d.length)out.push(label+' '+i.name+' — '+d.join('; '))});
+    x.forEach(i=>{if(!cur.has(i[key]))out.push(label+' removed: '+i.name)});
+  };
+  list(a.people,b.people,'id','Person',[['name','name'],['roles','roles',v=>(v||[]).join(', ')]]);
+  list(a.stages,b.stages,'k','Standard step',[['name','name'],['role','done by'],['h','hours for 10 MW']]);
+  const order=(s,other)=>s.filter(x=>other.some(y=>y.k===x.k)).map(x=>x.k).join();
+  if(order(a.stages,b.stages)!==order(b.stages,a.stages))out.push('Standard steps reordered: '+b.stages.map(s=>s.name).join(' → '));
+  out.push(...fieldDiff(a.set,b.set,[['dayStart','Day starts'],['hours','Hours per day'],['days','Working days',v=>(v||[]).map(i=>['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][i]).join(', ')],['stick','Same-analyst tolerance (h)']]));
+  return out;
+}
+const logEntry=(area,j,changes)=>({at:Date.now(),by:(Store&&Store.userName)||'unknown',area,jobId:j?.id||'',no:j?.no||'',job:j?.name||'',changes});
+function saveJob(j){
+  if(!db||readOnly)return;
+  const c=clone(j),ch=jobChanges(snapJobs.get(j.id),c);snapJobs.set(j.id,c);
+  enqueue('job:'+j.id,()=>Store.saveJob(c),ch.length?[logEntry('Job',c,ch)]:[]);
+}
+function del(path){
+  if(!db||readOnly)return;
+  const id=path.split('/')[1],o=snapJobs.get(id);snapJobs.delete(id);
+  enqueue('job:'+id,()=>Store.deleteJob(id),[logEntry('Job',o||{id},['Job deleted'])]);
+}
+function saveCfg(){
+  if(!db||readOnly)return;
+  const c=clone(cfg),ch=cfgChanges(snapCfg,c);snapCfg=c;
+  enqueue('cfg',()=>Store.saveCfg(c),ch.length?[logEntry('Team & settings',null,ch)]:[]);
+}
+async function fetchLog(){
+  if(logLoading)return;logLoading=true;logError='';
+  try{logCache=(await Store.loadLog()).sort((a,b)=>b.at-a.at)}catch(e){logError=(e&&e.message)||'error';logCache=[]}
+  logLoading=false;if(view()==='history')render();
+}
+function vHistory(){
+  if(!logCache){fetchLog();return'<div class="empty">Loading the change log…</div>'}
+  const head=`<div class="row" style="margin-bottom:14px"><label style="flex:1 1 220px;max-width:360px">Search changes<input type="search" id="logq" value="${esc(logQuery)}" placeholder="Job ID, job or person"></label><button class="sm" id="logrefresh">Refresh</button></div>`;
+  if(logError)return head+`<div class="empty">Could not load the change log: ${esc(logError)}</div>`;
+  if(!logCache.length)return head+'<div class="empty">No changes recorded yet.</div>';
+  const rows=logCache.slice(0,500).map(e=>{const text=(e.changes||[]).join(' ');return`<tr data-find="${esc([e.no,e.job,e.by,e.area,text].join(' ').toLowerCase())}"><td>${esc(new Date(e.at).toLocaleString('en-IN',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}))}</td><td>${esc(e.by)}</td><td>${e.area==='Job'?esc((e.no?e.no+' · ':'')+(e.job||'')):esc(e.area)}</td><td>${(e.changes||[]).map(esc).join('<br>')}</td></tr>`}).join('');
+  return head+`<div class="empty" id="nomatch" hidden>No change matches that search.</div><div class="scroll"><table class="stack"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Change</th></tr></thead><tbody>${rows}</tbody></table></div>`+(logCache.length>500?'<p class="note">Showing the latest 500. The full log is in the PipelineLog list on SharePoint.</p>':'');
+}
 function findTask(id){for(const j of jobs){const t=j.tasks.find(x=>x.id===id);if(t)return{j,t}}return{}}
 
 /* ---------- views ---------- */
@@ -203,11 +287,11 @@ function render(){
   // Not connected: keep the sign-in or error message up. Anything typed here would never be saved.
   if(!db)return;
   WD=workdays(120);S=schedule();
-  const v=['schedule','pipeline','jobs','reports','team'].includes(view())?view():'schedule';
+  const v=['schedule','pipeline','jobs','reports','history','team'].includes(view())?view():'schedule';
   document.querySelectorAll('#nav a').forEach(a=>a.classList.toggle('on',a.getAttribute('href')==='#'+v));
-  $('#mode').textContent=readOnly?'Read only':'Synced to SharePoint'+(Store.userName?' · '+Store.userName:'');
-  $('#view').innerHTML=({schedule:vSchedule,pipeline:vPipeline,jobs:vJobs,reports:vReports,team:vTeam})[v]();
-  if(v==='jobs')filterJobs();
+  setMode();
+  $('#view').innerHTML=({schedule:vSchedule,pipeline:vPipeline,jobs:vJobs,reports:vReports,history:vHistory,team:vTeam})[v]();
+  if(v==='jobs'||v==='history')filterJobs();
   if(openTask)drawer(openTask);
 }
 
@@ -217,7 +301,7 @@ const nextJobSeq=()=>Math.max(+cfg.set.jobSeq||0,0,...jobs.map(seqOf))+1;
 const jobNo=j=>j.no?`<span class="chip">${esc(j.no)}</span> `:'';
 let jobQuery='';
 function filterJobs(){
-  const q=jobQuery.trim().toLowerCase();let n=0;
+  const q=(view()==='history'?logQuery:jobQuery).trim().toLowerCase();let n=0;
   document.querySelectorAll('[data-find]').forEach(c=>{c.hidden=!!q&&!c.dataset.find.includes(q);if(!c.hidden)n++});
   const none=$('#nomatch');if(none)none.hidden=!q||n>0;
 }
@@ -481,6 +565,8 @@ document.addEventListener('click',e=>{
   if(el.dataset.rep){repMode=el.dataset.rep;repOff=0;render();return}
   if(el.dataset.repnav){const n=+el.dataset.repnav;repOff=n?repOff+n:0;render();return}
   if(el.id==='repcsv'){downloadCsv();return}
+  if(el.id==='retry'){retryFailed();return}
+  if(el.id==='logrefresh'){logCache=null;render();return}
   if(el.dataset.range){ls.set('pipeline-range',el.dataset.range);render();return}
   if(el.dataset.gview){ls.set('pipeline-gview',el.dataset.gview);render();return}
   if(el.id==='dclose'){$('#drawer').classList.remove('open');openTask=null;return}
@@ -507,13 +593,13 @@ document.addEventListener('change',e=>{
   if(d.set){const k=d.set;cfg.set[k]=k==='dayStart'?(el.value||'09:30'):Math.max(k==='stick'?0:1,+el.value||0);saveCfg();render();return}
   if(d.wd!=null){const i=+d.wd;cfg.set.days=el.checked?[...new Set(cfg.set.days.concat(i))].sort():cfg.set.days.filter(x=>x!==i);if(!cfg.set.days.length){cfg.set.days=[1];toast('At least one working day is needed')}saveCfg();render();return}
 });
-document.addEventListener('input',e=>{if(e.target.id==='jobq'){jobQuery=e.target.value;filterJobs()}});
+document.addEventListener('input',e=>{if(e.target.id==='jobq'){jobQuery=e.target.value;filterJobs()}if(e.target.id==='logq'){logQuery=e.target.value;filterJobs()}});
 document.addEventListener('submit',async e=>{
   e.preventDefault();const f=e.target,fd=new FormData(f);
   if(f.id==='newjob'){
     if(f.dataset.busy)return;f.dataset.busy=1;
     // pick up other people's new jobs first, so two of us don't get the same Job ID
-    if(db&&!pending){try{const r=await Store.load();if(!pending)applyData(r)}catch(x){}}
+    if(db&&!pending&&!failed.size){try{const r=await Store.load();if(!pending)applyData(r)}catch(x){}}
     const seq=nextJobSeq(),no='JOB-'+String(seq).padStart(4,'0');cfg.set.jobSeq=seq;
     const id=uid('j'),mwv=fd.get('mw')?Math.max(0,+fd.get('mw')):null,m=Math.max(.25,+fd.get('mult')||1)*(mwv?mwv/10:1);let prev=null;
     const tasks=cfg.stages.map(s=>{const t={id:id+'-'+s.k,name:s.name,role:s.role,h:Math.max(.25,Math.round(s.h*m*4)/4),deps:prev?[prev]:[],who:'',st:'todo',pc:stageNeedsPC(s),mach:''};prev=t.id;return t});
@@ -529,18 +615,19 @@ document.addEventListener('submit',async e=>{
     j.tasks.splice(i+1,0,t);saveJob(j);render();toast('Step added');
   }
 });
-addEventListener('hashchange',render);
+addEventListener('hashchange',()=>{if(view()==='history')logCache=null;render()});
 addEventListener('keydown',e=>{if(e.key==='Escape'&&openTask){$('#drawer').classList.remove('open');openTask=null}});
 setInterval(()=>{if(!document.querySelector('input:focus,select:focus'))render()},5*60*1000);
 
 /* ---------- boot ---------- */
 function screen(html){$('#view').innerHTML=`<div class="empty">${html}</div>`;$('#mode').textContent=''}
 function applyTheme(t){document.documentElement.dataset.theme=(t==='dark'||t==='contrast')?'dark':'light'}
-function applyData(r){jobs=r.jobs;cfg=r.cfg?{people:r.cfg.people||clone(DEF.people),stages:r.cfg.stages||clone(DEF.stages),set:Object.assign(clone(DEF.set),r.cfg.set)}:clone(DEF)}
+function applyData(r){jobs=r.jobs;cfg=r.cfg?{people:r.cfg.people||clone(DEF.people),stages:r.cfg.stages||clone(DEF.stages),set:Object.assign(clone(DEF.set),r.cfg.set)}:clone(DEF);snapshot()}
 async function pull(){
-  if(!db||pending)return;
-  try{const r=await Store.load();if(pending)return;
-    jobs=r.jobs;cfg=r.cfg?{people:r.cfg.people||clone(DEF.people),stages:r.cfg.stages||clone(DEF.stages),set:Object.assign(clone(DEF.set),r.cfg.set)}:clone(DEF);
+  // don't replace local data while something is still waiting to be saved
+  if(!db||pending||failed.size)return;
+  try{const r=await Store.load();if(pending||failed.size)return;
+    applyData(r);
     if(!document.querySelector('main input:focus,main select:focus,#drawer input:focus,#drawer select:focus'))render();
   }catch(e){if(e&&e.needSignIn){db=null;screen('<p>Your sign-in expired.</p><button class="pri" id="signin">Sign in with Microsoft</button>')}}
 }
@@ -549,7 +636,7 @@ async function connect(interactive){
   try{
     await Store.connect(interactive);db=true;
     const r=await Store.load();
-    jobs=r.jobs;cfg=r.cfg?{people:r.cfg.people||clone(DEF.people),stages:r.cfg.stages||clone(DEF.stages),set:Object.assign(clone(DEF.set),r.cfg.set)}:clone(DEF);
+    applyData(r);
     if(!r.cfg)saveCfg();
     render();
     if(!connect.timer){connect.timer=setInterval(pull,Math.max(10,(window.PIPELINE_CONFIG||{}).refreshSeconds||20)*1000);addEventListener('focus',pull)}

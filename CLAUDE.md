@@ -46,6 +46,11 @@ This produces `teams-package/JobPipeline-teams-app.zip`. The manifest is schema 
 - `task = { id, name, role, h, deps[], who, st:'todo'|'doing'|'done', at, doneAt, pc, mach }`
   - `who` / `mach` empty = auto-assign. Starting or finishing a step locks in its assigned person and PC.
 
+## Saving and change log
+
+- Every edit saves immediately. Failed saves stay in `failed` (header shows "Not saved" with Retry) and polling pauses until they succeed.
+- `saveJob()` / `saveCfg()` / `del()` compare with the last known copy (`snapshot()`) and write an entry to the `PipelineLog` SharePoint list (`Store.addLog` / `loadLog`), shown in the History tab. New editable fields need adding to `jobChanges()` / `cfgChanges()`.
+
 ## Scheduler (`schedule()`)
 
 Serial list scheduling in **working hours** (t = 0 is today's day start; each working day has `set.hours` hours; non-working days are skipped via `set.days`).

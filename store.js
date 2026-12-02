@@ -105,6 +105,8 @@ window.Store = (() => {
       const url = await resolveSite();
       listIds.jobs = await ensureList(C.jobsList || "PipelineJobs");
       listIds.cfg = await ensureList(C.configList || "PipelineConfig");
+      // A missing change log must not stop the app; addLog/loadLog try again and report the error.
+      try { listIds.log = await ensureList(C.logList || "PipelineLog"); } catch (e) {}
       return url;
     },
     async load() {
@@ -129,6 +131,19 @@ window.Store = (() => {
     async deleteJob(id) {
       const itemId = itemIds.get(id);
       if (itemId) { await g("DELETE", `/sites/${siteId}/lists/${listIds.jobs}/items/${itemId}`); itemIds.delete(id); }
+    },
+    async addLog(entry) {
+      if (!listIds.log) listIds.log = await ensureList(C.logList || "PipelineLog");
+      const title = String(entry.no || entry.job || entry.area || "change").slice(0, 200);
+      await g("POST", `/sites/${siteId}/lists/${listIds.log}/items`, { fields: { Title: title, Data: JSON.stringify(entry) } });
+    },
+    async loadLog() {
+      if (!listIds.log) listIds.log = await ensureList(C.logList || "PipelineLog");
+      const out = [];
+      for (const it of await allItems(listIds.log)) {
+        try { const e = JSON.parse((it.fields || {}).Data || "null"); if (e) out.push(e); } catch (x) {}
+      }
+      return out;
     },
     async saveCfg(cfg) {
       const data = JSON.stringify(cfg);
