@@ -1,0 +1,49 @@
+{
+  "$schema": "https://developer.microsoft.com/en-us/json-schemas/teams/v1.25/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.25",
+  "version": "1.0.1",
+  "supportsChannelFeatures": "tier1",
+  "id": "7b7bc818-86ad-41f6-9b3a-4567d78f07fe",
+  "developer": {
+    "name": "Hornbill Technologies",
+    "websiteUrl": "{{BASE_URL}}",
+    "privacyUrl": "{{BASE_URL}}",
+    "termsOfUseUrl": "{{BASE_URL}}"
+  },
+  "name": {
+    "short": "Job Pipeline",
+    "full": "Job Pipeline Scheduler"
+  },
+  "description": {
+    "short": "Assign, sequence and balance survey processing tasks.",
+    "full": "Plans every project job through input data QC, ortho creation, ortho editing and overlay, anomaly detection, module mapping, quality control and report out. Tasks are assigned automatically to the team member who can finish earliest, dependencies are respected, idle time is highlighted, and each person sees their own pipeline for the coming days."
+  },
+  "icons": {
+    "color": "color.png",
+    "outline": "outline.png"
+  },
+  "accentColor": "#1F9E8F",
+  "configurableTabs": [
+    {
+      "configurationUrl": "{{BASE_URL}}config.html",
+      "canUpdateConfiguration": false,
+      "scopes": ["team", "groupChat"],
+      "context": ["channelTab", "privateChatTab", "meetingChatTab"]
+    }
+  ],
+  "staticTabs": [
+    {
+      "entityId": "my-pipeline",
+      "name": "Pipeline",
+      "contentUrl": "{{BASE_URL}}index.html#pipeline",
+      "websiteUrl": "{{BASE_URL}}index.html#pipeline",
+      "scopes": ["personal"]
+    },
+    {
+      "entityId": "about",
+      "scopes": ["personal"]
+    }
+  ],
+  "permissions": ["identity"],
+  "validDomains": ["{{HOST}}"]
+}
