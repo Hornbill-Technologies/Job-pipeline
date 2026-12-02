@@ -147,20 +147,23 @@ const machines=()=>cfg.people.filter(isMachine);
 const humans=()=>cfg.people.filter(p=>!isMachine(p));
 const stageNeedsPC=s=>s.pc!=null?!!s.pc:s.k==='orc';
 const needsPC=t=>t.pc!=null?!!t.pc:/-orc$/.test(t.id||'');
+/* A Remote PC step has two durations: analyst hours (h) and PC hours (ph). Both start together; the step ends when both are done. */
+const pcHours=t=>Math.max(.25,+(t.ph??t.h)||0);
+const endFor=(r,id)=>id===r.m?r.me:r.pe;
 function schedule(){
   const now=nowT(),all=[];
   jobs.forEach(j=>j.tasks.forEach((t,ix)=>all.push(Object.assign({},t,{job:j,ix}))));
   const byId=new Map(all.map(t=>[t.id,t])),busy={},res=new Map(),unsched=[];
   cfg.people.forEach(p=>busy[p.id]=[]);
   const add=(id,s,e)=>{if(!id||!busy[id])return;busy[id].push([s,e]);busy[id].sort((a,b)=>a[0]-b[0])};
-  const place=(pid,mid,s,e,t)=>{add(pid,s,e);add(mid,s,e);res.set(t.id,{s,e,p:pid,m:mid||'',t})};
+  const place=(pid,mid,s,d,dm,t)=>{const pe=s+d,me=mid?s+dm:s;add(pid,s,pe);add(mid,s,me);res.set(t.id,{s,e:Math.max(pe,me),pe,me,p:pid,m:mid||'',t})};
   const fit=(pid,est,d)=>{let s=est;for(const[a,b]of busy[pid]){if(b<=s)continue;if(a>=s+d-1e-9)break;s=Math.max(s,b)}return s};
-  const fit2=(pid,mid,est,d)=>{if(!mid)return fit(pid,est,d);let s=est;for(let g=0;g<300;g++){const a=fit(pid,s,d),b=fit(mid,a,d);if(b-a<1e-9)return a;s=b}return s};
+  const fit2=(pid,mid,est,d,dm)=>{if(!mid)return fit(pid,est,d);let s=est;for(let g=0;g<300;g++){const a=fit(pid,s,d),b=fit(mid,a,dm);if(b-a<1e-9)return a;s=b}return s};
   const pcs=machines().map(m=>m.id);
   const mcandsFor=t=>needsPC(t)&&pcs.length?(t.mach&&busy[t.mach]?[t.mach]:pcs):[null];
-  const bestFor=(pid,t,est,d)=>{let b=null;for(const mid of mcandsFor(t)){const s=fit2(pid,mid,est,d);if(!b||s<b.s-1e-9)b={pid,mid,s}}return b};
+  const bestFor=(pid,t,est,d,dm)=>{let b=null;for(const mid of mcandsFor(t)){const s=fit2(pid,mid,est,d,dm);if(!b||s<b.s-1e-9)b={pid,mid,s}}return b};
   const pend=all.filter(t=>t.st!=='done');
-  pend.filter(t=>t.st==='doing'&&busy[t.who]).forEach(t=>{const rem=Math.max(.25,(+t.h||0)-(t.at?wh(new Date(t.at),new Date()):0));const b=bestFor(t.who,t,now,rem);place(t.who,b.mid,b.s,b.s+rem,t)});
+  pend.filter(t=>t.st==='doing'&&busy[t.who]).forEach(t=>{const el=t.at?wh(new Date(t.at),new Date()):0,rem=Math.max(.25,(+t.h||0)-el),remPC=Math.max(.25,pcHours(t)-el);const b=bestFor(t.who,t,now,rem,remPC);place(t.who,b.mid,b.s,rem,remPC,t)});
   const key=t=>[t.job.pr==='High'?0:t.job.pr==='Low'?2:1,t.job.due?Date.parse(t.job.due):9e15,t.job.c||0,t.ix];
   const cmp=(a,b)=>{const x=key(a),y=key(b);for(let i=0;i<x.length;i++)if(x[i]!==y[i])return x[i]-y[i];return 0};
   let left=pend.filter(t=>!res.has(t.id));
@@ -168,17 +171,17 @@ function schedule(){
     const ready=left.filter(t=>(t.deps||[]).every(d=>{const x=byId.get(d);return!x||x.st==='done'||res.has(d)}));
     if(!ready.length){unsched.push(...left);break}
     ready.sort(cmp);const t=ready[0];left=left.filter(x=>x!==t);
-    const d=Math.max(.25,+t.h||0);
+    const d=Math.max(.25,+t.h||0),dm=pcHours(t);
     const est=Math.max(now,...(t.deps||[]).map(x=>res.get(x)?.e??0));
     const cands=t.who&&busy[t.who]?[t.who]:humans().filter(p=>(p.roles||[]).includes(t.role)).map(p=>p.id);
     if(!cands.length){unsched.push(t);continue}
     let best=null;
-    for(const pid of cands){const b=bestFor(pid,t,est,d);if(!best||b.s<best.s-1e-9)best=b}
+    for(const pid of cands){const b=bestFor(pid,t,est,d,dm);if(!best||b.s<best.s-1e-9)best=b}
     if(!t.who&&cfg.set.stick>0){
       let prev=null;for(let i=t.ix-1;i>=0;i--){const o=t.job.tasks[i];if(o.role!==t.role)continue;prev=o.st==='done'?o.who:res.get(o.id)?.p;if(prev)break}
-      if(prev&&prev!==best.pid&&cands.includes(prev)){const b=bestFor(prev,t,est,d);if(b.s-best.s<=cfg.set.stick+1e-9)best=b}
+      if(prev&&prev!==best.pid&&cands.includes(prev)){const b=bestFor(prev,t,est,d,dm);if(b.s-best.s<=cfg.set.stick+1e-9)best=b}
     }
-    place(best.pid,best.mid,best.s,best.s+d,t);
+    place(best.pid,best.mid,best.s,d,dm,t);
   }
   return{res,unsched,now,busy};
 }
@@ -227,7 +230,7 @@ function jobChanges(a,b){
   const stepName=id=>(cur.get(id)||old.get(id))?.name||'step in another job';
   b.tasks.forEach(t=>{
     const o=old.get(t.id);if(!o){out.push('Step added: '+t.name);return}
-    const d=fieldDiff(o,t,[['st','status',v=>STL[v]||v],['h','hours'],['who','owner',who],['mach','remote PC',who]]);
+    const d=fieldDiff(o,t,[['st','status',v=>STL[v]||v],['h','hours'],['ph','PC hours'],['who','owner',who],['mach','remote PC',who]]);
     const deps=x=>(x.deps||[]).map(stepName).sort().join(', ');
     if(deps(o)!==deps(t))d.push(`starts after: ${val(deps(o))} → ${val(deps(t))}`);
     if(d.length)out.push(t.name+' — '+d.join('; '));
@@ -244,7 +247,7 @@ function cfgChanges(a,b){
     x.forEach(i=>{if(!cur.has(i[key]))out.push(label+' removed: '+i.name)});
   };
   list(a.people,b.people,'id','Person',[['name','name'],['roles','roles',v=>(v||[]).join(', ')]]);
-  list(a.stages,b.stages,'k','Standard step',[['name','name'],['role','done by'],['h','hours for 10 MW']]);
+  list(a.stages,b.stages,'k','Standard step',[['name','name'],['role','done by'],['h','hours for 10 MW'],['ph','PC hours for 10 MW']]);
   const order=(s,other)=>s.filter(x=>other.some(y=>y.k===x.k)).map(x=>x.k).join();
   if(order(a.stages,b.stages)!==order(b.stages,a.stages))out.push('Standard steps reordered: '+b.stages.map(s=>s.name).join(' → '));
   out.push(...fieldDiff(a.set,b.set,[['dayStart','Day starts'],['hours','Hours per day'],['days','Working days',v=>(v||[]).map(i=>['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][i]).join(', ')],['stick','Same-analyst tolerance (h)']]));
@@ -347,7 +350,7 @@ function report(){
   let unowned=0;
   jobs.forEach(j=>j.tasks.forEach(t=>{
     const done=t.st==='done',r=S.res.get(t.id);
-    const parts=done?(t.doneAt?doneByDay(t):[]):(r?planByDay(r):[]);
+    const parts=done?(t.doneAt?doneByDay(t):[]):(r?planByDay({s:r.s,e:r.pe}):[]);
     const h=parts.reduce((s,[d,x])=>s+(d>=a&&d<b?x:0),0);
     if(h<=1e-9)return;
     const pid=done?t.who:r.p;
@@ -409,7 +412,7 @@ function vSchedule(){
   let tb=0,tg=0,rows='';
   // person rows (also feed the KPIs)
   const prow=cfg.people.map(p=>{
-    const mach=isMachine(p),iv=all.filter(r=>r.p===p.id||r.m===p.id).sort((a,b)=>a.s-b.s),inWin=iv.filter(r=>r.s<T);
+    const mach=isMachine(p),iv=all.filter(r=>r.p===p.id||r.m===p.id).map(r=>({...r,e:endFor(r,p.id)})).sort((a,b)=>a.s-b.s),inWin=iv.filter(r=>r.s<T);
     const last=Math.min(T,Math.max(now,...iv.map(r=>r.e)));
     let busyH=0,gaps=[],cur=now;
     for(const r of inWin){const s=Math.max(r.s,now),e=Math.min(r.e,T);if(s>cur+1e-6)gaps.push([cur,s,'Idle — waiting on upstream work']);if(e>s)busyH+=e-Math.max(s,cur);cur=Math.max(cur,e)}
@@ -454,7 +457,7 @@ function vSchedule(){
 function vPipeline(){
   let me=ls.get('pipeline-me');if(!person(me))me=cfg.people[0]?.id;
   const sel=`<label style="max-width:320px">Show the pipeline for<select id="me">${cfg.people.map(p=>`<option value="${esc(p.id)}" ${p.id===me?'selected':''}>${esc(p.name)}</option>`).join('')}</select></label>`;
-  const mine=[...S.res.values()].filter(r=>r.p===me||r.m===me).sort((a,b)=>a.s-b.s);
+  const mine=[...S.res.values()].filter(r=>r.p===me||r.m===me).map(r=>({...r,e:endFor(r,me)})).sort((a,b)=>a.s-b.s);
   if(!mine.length)return sel+`<div class="empty" style="margin-top:16px">Nothing assigned right now.</div>`;
   let html='',lastDay=-1,first=true;
   for(const r of mine){
@@ -463,7 +466,7 @@ function vPipeline(){
     const waits=(t.deps||[]).map(d=>findTask(d)).filter(x=>x.t&&x.t.st!=='done');
     const wTxt=waits.map(x=>{const rr=S.res.get(x.t.id);return`${x.t.name}${x.j.id!==t.job.id?' ('+x.j.name+')':''} — ${rr?esc(person(rr.p)?.name||'')+', ready '+esc(when(rr.e,1)):'unscheduled'}`}).join('; ');
     const btn=readOnly?'':t.st==='doing'?`<button class="sm pri" data-act="done" data-id="${esc(t.id)}">Mark done</button>`:waits.length?'':`<button class="sm" data-act="start" data-id="${esc(t.id)}">Start</button>`;
-    html+=`<div class="item ${first&&!waits.length?'next':''}" style="--c:${stageColor(t.name)}"><div class="t">${c.hm}–${clk(r.e,1).hm}${clk(r.e,1).i!==c.i?' <small>ends '+esc(dayName(clk(r.e,1).d,true))+'</small>':''}</div><div>${jobNo(t.job)}<b>${esc(t.job.name)}</b>${t.job.mw!=null?` <span class="chip">${esc(t.job.mw)} MW</span>`:''} — ${esc(t.name)} <span class="chip">${hrs(t.h)}</span>${r.m&&r.m!==me?` <span class="chip">on ${esc(person(r.m)?.name||'')}</span>`:''}${r.m===me?` <span class="chip">${esc(person(r.p)?.name||'')}</span>`:''}${t.st==='doing'?' <span class="chip ok">in progress</span>':''}${waits.length?`<small>Waiting on: ${esc(wTxt)}</small>`:''}</div><div>${btn}</div></div>`;
+    html+=`<div class="item ${first&&!waits.length?'next':''}" style="--c:${stageColor(t.name)}"><div class="t">${c.hm}–${clk(r.e,1).hm}${clk(r.e,1).i!==c.i?' <small>ends '+esc(dayName(clk(r.e,1).d,true))+'</small>':''}</div><div>${jobNo(t.job)}<b>${esc(t.job.name)}</b>${t.job.mw!=null?` <span class="chip">${esc(t.job.mw)} MW</span>`:''} — ${esc(t.name)} <span class="chip">${hrs(r.m===me?pcHours(t):t.h)}</span>${r.m&&r.m!==me?` <span class="chip">on ${esc(person(r.m)?.name||'')}</span>`:''}${r.m===me?` <span class="chip">${esc(person(r.p)?.name||'')}</span>`:''}${t.st==='doing'?' <span class="chip ok">in progress</span>':''}${waits.length?`<small>Waiting on: ${esc(wTxt)}</small>`:''}</div><div>${btn}</div></div>`;
     first=false;
   }
   return sel+`<div class="row" style="margin-top:10px"><button class="sm" id="copyme">Copy my plan for Teams</button></div>`+html;
@@ -487,7 +490,7 @@ function vJobs(){
     const status=done?'<span class="chip ok">Complete</span>':fd?`<span class="chip ${late?'late':''}">Est. finish ${esc(when(fin,1))}${late?' · after due date':''}</span>`:'';
     const rows=j.tasks.map((t,i)=>{const r=S.res.get(t.id);const elig=humans().filter(p=>(p.roles||[]).includes(t.role));
       return`<tr><td><span class="dot" style="--c:${stageColor(t.name)}"></span>${esc(t.name)}</td><td>${esc(t.role)}</td>
-      <td class="num"><input type="number" min="0.25" step="0.25" value="${esc(t.h)}" data-f="h" data-id="${esc(t.id)}" style="width:80px" ${readOnly?'disabled':''}></td>
+      <td class="num">${needsPC(t)?'<small class="note">Analyst</small> ':''}<input type="number" min="0.25" step="0.25" value="${esc(t.h)}" data-f="h" data-id="${esc(t.id)}" aria-label="${needsPC(t)?'Analyst hours':'Hours'}" style="width:80px" ${readOnly?'disabled':''}>${needsPC(t)?`<br><small class="note">PC</small> <input type="number" min="0.25" step="0.25" value="${esc(pcHours(t))}" data-f="ph" data-id="${esc(t.id)}" aria-label="PC hours" style="width:80px;margin-top:4px" ${readOnly?'disabled':''}>`:''}</td>
       <td><select data-f="who" data-id="${esc(t.id)}" ${readOnly?'disabled':''}><option value="">Auto${r&&!t.who?' ('+esc(person(r.p)?.name||'')+')':''}</option>${elig.map(p=>`<option value="${esc(p.id)}" ${t.who===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select>${needsPC(t)?pcSelect(t,r):''}</td>
       <td><select data-f="st" data-id="${esc(t.id)}" ${readOnly?'disabled':''}>${[['todo','To do'],['doing','In progress'],['done','Done']].map(([v,l])=>`<option value="${v}" ${t.st===v?'selected':''}>${l}</option>`).join('')}</select></td>
       <td>${t.st==='done'?'—':r?esc(when(r.s))+' → '+esc(clk(r.e,1).hm):'<span style="color:var(--idle)">not scheduled</span>'}</td>
@@ -507,7 +510,7 @@ function roleLocked(p,r){const has=p.roles||[];return r===PC?has.some(x=>x!==PC)
 function vTeam(){
   const dis=readOnly?'disabled':'';
   const ppl=cfg.people.map((p,i)=>`<tr><td><input value="${esc(p.name)}" data-pf="name" data-i="${i}" ${dis}></td><td>${ROLES.map(r=>`<label class="ck" style="display:inline-flex;margin-right:12px"><input type="checkbox" data-pr="${r}" data-i="${i}" ${(p.roles||[]).includes(r)?'checked':''} ${dis||(roleLocked(p,r)?'disabled title="Remote PC can\'t be combined with people roles"':'')}>${r}</label>`).join('')}</td><td>${readOnly?'':`<button class="sm warn" data-delp="${i}">Remove</button>`}</td></tr>`).join('');
-  const stg=cfg.stages.map((s,i)=>`<tr><td><span class="dot" style="--c:${COLORS[i%COLORS.length]}"></span><input value="${esc(s.name)}" data-sf="name" data-i="${i}" ${dis}></td><td><select data-sf="role" data-i="${i}" ${dis}>${ROLES.filter(x=>x!==PCR).map(r=>`<option ${s.role===r?'selected':''}>${r}</option>`).join('')}</select>${stageNeedsPC(s)?' <span class="chip">+ Remote PC</span>':''}</td><td class="num"><input type="number" min="0.25" step="0.25" value="${esc(s.h)}" data-sf="h" data-i="${i}" style="width:90px" ${dis}></td><td style="white-space:nowrap">${readOnly?'':`<button class="sm" data-smv="-1" data-i="${i}" ${i===0?'disabled':''} aria-label="Move up">↑</button> <button class="sm" data-smv="1" data-i="${i}" ${i===cfg.stages.length-1?'disabled':''} aria-label="Move down">↓</button> ${stageNeedsPC(s)?'':`<button class="sm warn" data-sdel="${i}">Remove</button>`}`}</td></tr>`).join('');
+  const stg=cfg.stages.map((s,i)=>`<tr><td><span class="dot" style="--c:${COLORS[i%COLORS.length]}"></span><input value="${esc(s.name)}" data-sf="name" data-i="${i}" ${dis}></td><td><select data-sf="role" data-i="${i}" ${dis}>${ROLES.filter(x=>x!==PCR).map(r=>`<option ${s.role===r?'selected':''}>${r}</option>`).join('')}</select>${stageNeedsPC(s)?' <span class="chip">+ Remote PC</span>':''}</td><td class="num"><input type="number" min="0.25" step="0.25" value="${esc(s.h)}" data-sf="h" data-i="${i}" aria-label="${stageNeedsPC(s)?'Analyst hours':'Hours'}" style="width:90px" ${dis}>${stageNeedsPC(s)?` <small class="note">analyst</small><br><input type="number" min="0.25" step="0.25" value="${esc(pcHours(s))}" data-sf="ph" data-i="${i}" aria-label="PC hours" style="width:90px;margin-top:4px" ${dis}> <small class="note">PC</small>`:''}</td><td style="white-space:nowrap">${readOnly?'':`<button class="sm" data-smv="-1" data-i="${i}" ${i===0?'disabled':''} aria-label="Move up">↑</button> <button class="sm" data-smv="1" data-i="${i}" ${i===cfg.stages.length-1?'disabled':''} aria-label="Move down">↓</button> ${stageNeedsPC(s)?'':`<button class="sm warn" data-sdel="${i}">Remove</button>`}`}</td></tr>`).join('');
   const st=cfg.set,dn=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
   return`<h2 style="margin-top:0">Team</h2><p class="note">A person can take any step whose role is ticked. Ticking Analyst for the coordinator or QC lead lets them pick up analysis work when they would otherwise be idle. Rows with <b>Remote PC</b> are processing machines: Ortho creation books an analyst and a free PC together.</p>
   <div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>Roles</th><th></th></tr></thead><tbody>${ppl}</tbody></table></div>
@@ -532,7 +535,8 @@ function drawer(id){
   dr.innerHTML=`<div class="row" style="justify-content:space-between;align-items:center;margin-bottom:10px"><b class="note">${j.no?esc(j.no)+' · ':''}${esc(j.name)}</b><button class="sm" id="dclose">Close</button></div>
   <h2 style="margin:0 0 4px"><span class="dot" style="--c:${stageColor(t.name)}"></span>${esc(t.name)}</h2>
   <p class="note" style="margin-top:0">${t.st==='done'?'Done':r?esc(person(r.p)?.name||'')+' · '+esc(when(r.s))+' → '+esc(when(r.e,1)):'Not scheduled'}${r&&r.m?' · on '+esc(person(r.m)?.name||''):''}</p>
-  <label>Hours<input type="number" min="0.25" step="0.25" value="${esc(t.h)}" data-f="h" data-id="${esc(id)}" ${dis}></label>
+  <label>${needsPC(t)?'Analyst hours':'Hours'}<input type="number" min="0.25" step="0.25" value="${esc(t.h)}" data-f="h" data-id="${esc(id)}" ${dis}></label>
+  ${needsPC(t)?`<label>PC hours<input type="number" min="0.25" step="0.25" value="${esc(pcHours(t))}" data-f="ph" data-id="${esc(id)}" ${dis}></label>`:''}
   <label>Owner<select data-f="who" data-id="${esc(id)}" ${dis}><option value="">Auto (earliest finish)</option>${humans().filter(p=>(p.roles||[]).includes(t.role)).map(p=>`<option value="${esc(p.id)}" ${t.who===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select></label>
   ${needsPC(t)?`<label>Remote PC<select data-f="mach" data-id="${esc(id)}" ${dis}><option value="">Auto (first free PC)</option>${machines().map(m=>`<option value="${esc(m.id)}" ${t.mach===m.id?'selected':''}>${esc(m.name)}</option>`).join('')}</select></label>`:''}
   <label>Status<select data-f="st" data-id="${esc(id)}" ${dis}>${[['todo','To do'],['doing','In progress'],['done','Done']].map(([v,l])=>`<option value="${v}" ${t.st===v?'selected':''}>${l}</option>`).join('')}</select></label>
@@ -547,7 +551,8 @@ function drawer(id){
 /* ---------- edits ---------- */
 function setTask(id,f,v){
   const{j,t}=findTask(id);if(!t)return;
-  if(f==='h')t.h=Math.max(.25,+v||1);
+  if(f==='h'){if(needsPC(t)&&t.ph==null)t.ph=+t.h;t.h=Math.max(.25,+v||1)}
+  if(f==='ph')t.ph=Math.max(.25,+v||1);
   if(f==='who')t.who=v||'';
   if(f==='mach')t.mach=v||'';
   if(f==='st'){
@@ -577,19 +582,19 @@ document.addEventListener('click',e=>{
   if(el.dataset.sdel!=null){if(el.dataset.arm){cfg.stages.splice(+el.dataset.sdel,1);saveCfg();render();toast('Step removed from the standard flow')}else{el.dataset.arm=1;el.textContent='Confirm';setTimeout(()=>{if(el.isConnected){delete el.dataset.arm;el.textContent='Remove'}},3000)}return}
   if(el.id==='addp'){cfg.people.push({id:uid('p'),name:'New person',roles:['Analyst']});saveCfg();render();return}
   if(el.dataset.delp!=null){const i=+el.dataset.delp,p=cfg.people[i];cfg.people.splice(i,1);jobs.forEach(j=>{let ch=false;j.tasks.forEach(t=>{if(t.who===p.id&&t.st!=='done'){t.who='';ch=true}if(t.mach===p.id&&t.st!=='done'){t.mach='';ch=true}});if(ch)saveJob(j)});saveCfg();render();return}
-  if(el.id==='copyme'){const me=ls.get('pipeline-me')||cfg.people[0]?.id;const lines=[...S.res.values()].filter(r=>r.p===me||r.m===me).sort((a,b)=>a.s-b.s).map(r=>`• ${when(r.s)}–${clk(r.e,1).hm}  ${r.t.job.name} — ${r.t.name}${r.m?' ('+(r.m===me?person(r.p)?.name:person(r.m)?.name)+')':''}`);const txt=`${person(me)?.name||''} — plan\n`+lines.join('\n');const fb=()=>{const ta=document.createElement('textarea');ta.value=txt;document.body.appendChild(ta);ta.select();let ok=false;try{ok=document.execCommand('copy')}catch(x){}ta.remove();toast(ok?'Copied — paste into a Teams chat':'Copy was blocked')};(navigator.clipboard?navigator.clipboard.writeText(txt).then(()=>toast('Copied — paste into a Teams chat'),fb):fb());return}
+  if(el.id==='copyme'){const me=ls.get('pipeline-me')||cfg.people[0]?.id;const lines=[...S.res.values()].filter(r=>r.p===me||r.m===me).map(r=>({...r,e:endFor(r,me)})).sort((a,b)=>a.s-b.s).map(r=>`• ${when(r.s)}–${clk(r.e,1).hm}  ${r.t.job.name} — ${r.t.name}${r.m?' ('+(r.m===me?person(r.p)?.name:person(r.m)?.name)+')':''}`);const txt=`${person(me)?.name||''} — plan\n`+lines.join('\n');const fb=()=>{const ta=document.createElement('textarea');ta.value=txt;document.body.appendChild(ta);ta.select();let ok=false;try{ok=document.execCommand('copy')}catch(x){}ta.remove();toast(ok?'Copied — paste into a Teams chat':'Copy was blocked')};(navigator.clipboard?navigator.clipboard.writeText(txt).then(()=>toast('Copied — paste into a Teams chat'),fb):fb());return}
   if(el.id==='signin'){connect(true);return}
 });
 document.addEventListener('change',e=>{
   const el=e.target,d=el.dataset;
   if(el.id==='me'){ls.set('pipeline-me',el.value);render();return}
   if(d.f){setTask(d.id,d.f,el.value);return}
-  if(d.jmw){const j=jobs.find(x=>x.id===d.jmw);if(!j)return;const old=j.mw,nw=el.value===''?null:Math.max(0,+el.value);j.mw=nw;if(nw&&nw!==old){const mult=j.mult||1;j.tasks.forEach(t=>{if(t.st==='done')return;if(old){t.h=Math.max(.25,Math.round(t.h*nw/old*4)/4)}else{const st=cfg.stages.find(x=>x.name===t.name);if(st)t.h=Math.max(.25,Math.round(st.h*mult*nw/10*4)/4)}});toast('Unfinished steps rescaled to '+nw+' MW')}saveJob(j);render();return}
+  if(d.jmw){const j=jobs.find(x=>x.id===d.jmw);if(!j)return;const old=j.mw,nw=el.value===''?null:Math.max(0,+el.value);j.mw=nw;if(nw&&nw!==old){const mult=j.mult||1;j.tasks.forEach(t=>{if(t.st==='done')return;const q=x=>Math.max(.25,Math.round(x*4)/4);if(old){if(needsPC(t))t.ph=q(pcHours(t)*nw/old);t.h=q(t.h*nw/old)}else{const st=cfg.stages.find(x=>x.name===t.name);if(st){if(needsPC(t))t.ph=q(pcHours(st)*mult*nw/10);t.h=q(st.h*mult*nw/10)}}});toast('Unfinished steps rescaled to '+nw+' MW')}saveJob(j);render();return}
   if(d.dep){const{j,t}=findTask(d.id);t.deps=t.deps||[];t.deps=el.checked?[...new Set(t.deps.concat(d.dep))]:t.deps.filter(x=>x!==d.dep);saveJob(j);render();return}
   if(el.id==='xdep'&&el.value){const{j,t}=findTask(d.id);t.deps=[...new Set((t.deps||[]).concat(el.value))];saveJob(j);render();return}
   if(d.pf){cfg.people[+d.i].name=el.value.trim()||'Unnamed';saveCfg();render();return}
   if(d.pr){const p=cfg.people[+d.i];if(el.checked&&roleLocked(p,d.pr)){el.checked=false;return}p.roles=el.checked?[...new Set((p.roles||[]).concat(d.pr))]:(p.roles||[]).filter(r=>r!==d.pr);saveCfg();render();return}
-  if(d.sf){const s=cfg.stages[+d.i];s[d.sf]=d.sf==='h'?Math.max(.25,+el.value||1):el.value;saveCfg();render();return}
+  if(d.sf){const s=cfg.stages[+d.i];if(d.sf==='h'&&stageNeedsPC(s)&&s.ph==null)s.ph=+s.h;s[d.sf]=d.sf==='h'||d.sf==='ph'?Math.max(.25,+el.value||1):el.value;saveCfg();render();return}
   if(d.set){const k=d.set;cfg.set[k]=k==='dayStart'?(el.value||'09:30'):Math.max(k==='stick'?0:1,+el.value||0);saveCfg();render();return}
   if(d.wd!=null){const i=+d.wd;cfg.set.days=el.checked?[...new Set(cfg.set.days.concat(i))].sort():cfg.set.days.filter(x=>x!==i);if(!cfg.set.days.length){cfg.set.days=[1];toast('At least one working day is needed')}saveCfg();render();return}
 });
@@ -602,7 +607,7 @@ document.addEventListener('submit',async e=>{
     if(db&&!pending&&!failed.size){try{const r=await Store.load();if(!pending)applyData(r)}catch(x){}}
     const seq=nextJobSeq(),no='JOB-'+String(seq).padStart(4,'0');cfg.set.jobSeq=seq;
     const id=uid('j'),mwv=fd.get('mw')?Math.max(0,+fd.get('mw')):null,m=Math.max(.25,+fd.get('mult')||1)*(mwv?mwv/10:1);let prev=null;
-    const tasks=cfg.stages.map(s=>{const t={id:id+'-'+s.k,name:s.name,role:s.role,h:Math.max(.25,Math.round(s.h*m*4)/4),deps:prev?[prev]:[],who:'',st:'todo',pc:stageNeedsPC(s),mach:''};prev=t.id;return t});
+    const tasks=cfg.stages.map(s=>{const t={id:id+'-'+s.k,name:s.name,role:s.role,h:Math.max(.25,Math.round(s.h*m*4)/4),deps:prev?[prev]:[],who:'',st:'todo',pc:stageNeedsPC(s),mach:''};if(t.pc)t.ph=Math.max(.25,Math.round(pcHours(s)*m*4)/4);prev=t.id;return t});
     const j={id,no,name:String(fd.get('name')).trim(),site:String(fd.get('site')||'').trim(),pr:fd.get('pr'),due:fd.get('due')||'',mw:mwv,mult:Math.max(.25,+fd.get('mult')||1),c:Date.now(),tasks};
     jobs.push(j);saveJob(j);saveCfg();delete f.dataset.busy;f.reset();render();toast(no+' added and scheduled');return;
   }

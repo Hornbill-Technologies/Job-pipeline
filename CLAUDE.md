@@ -43,6 +43,7 @@ This produces `teams-package/JobPipeline-teams-app.zip`. The manifest is schema 
   - Step hours at creation = stage `h` × (`mw`/10, if MW is given) × `mult` (Effort ×), rounded to 0.25 h. Editing MW on an existing job rescales its unfinished steps.
   - `no` is the user-facing **Job ID** (`JOB-0001`…). The last number issued is kept in `cfg.set.jobSeq` so numbers aren't reused. Jobs created before this have none.
   - The Reports tab (`report()`) counts finished steps backwards from `doneAt` and unfinished steps from the current schedule. Deleted jobs drop out of reports.
+- Remote PC steps have separate durations: `h` (analyst) and `ph` (PC), on both stages and tasks; `ph` falls back to `h`. Both start together and the next step waits for the longer one.
 - `task = { id, name, role, h, deps[], who, st:'todo'|'doing'|'done', at, doneAt, pc, mach }`
   - `who` / `mach` empty = auto-assign. Starting or finishing a step locks in its assigned person and PC.
 
