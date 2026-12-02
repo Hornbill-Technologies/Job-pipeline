@@ -150,20 +150,33 @@ const needsPC=t=>t.pc!=null?!!t.pc:/-orc$/.test(t.id||'');
 /* A Remote PC step has two durations: analyst hours (h) and PC hours (ph). Both start together; the step ends when both are done. */
 const pcHours=t=>Math.max(.25,+(t.ph??t.h)||0);
 const endFor=(r,id)=>id===r.m?r.me:r.pe;
+/* PCs run 24 hours, every day. People are planned in working hours (offsets from today's day start), PCs in clock time; these convert between them. */
+function realAt(t){const H=+cfg.set.hours,i=Math.min(WD.length-1,Math.floor(t/H+1e-9));return+dstart(WD[i])+(t-i*H)*36e5}
+function workAt(ms){const H=+cfg.set.hours;for(let i=0;i<WD.length;i++){const a=+dstart(WD[i]);if(ms<=a)return i*H;if(ms<=a+H*36e5)return i*H+(ms-a)/36e5}return WD.length*H}
+function stamp(ms){const x=new Date(ms),d=new Date(ms);d.setHours(0,0,0,0);return dayName(d,true)+' '+pad(x.getHours())+':'+pad(x.getMinutes())}
+const pcDone=r=>r&&r.m?'PC done '+stamp(r.meReal):'';
 function schedule(){
   const now=nowT(),all=[];
   jobs.forEach(j=>j.tasks.forEach((t,ix)=>all.push(Object.assign({},t,{job:j,ix}))));
   const byId=new Map(all.map(t=>[t.id,t])),busy={},res=new Map(),unsched=[];
   cfg.people.forEach(p=>busy[p.id]=[]);
   const add=(id,s,e)=>{if(!id||!busy[id])return;busy[id].push([s,e]);busy[id].sort((a,b)=>a[0]-b[0])};
-  const place=(pid,mid,s,d,dm,t)=>{const pe=s+d,me=mid?s+dm:s;add(pid,s,pe);add(mid,s,me);res.set(t.id,{s,e:Math.max(pe,me),pe,me,p:pid,m:mid||'',t})};
+  const pcBusy={};
+  const book=(mid,a,b)=>{(pcBusy[mid]=pcBusy[mid]||[]).push([a,b]);pcBusy[mid].sort((x,y)=>x[0]-y[0])};
+  const clash=(mid,a,b)=>{for(const[x,y]of pcBusy[mid]||[]){if(y<=a)continue;if(x>=b-1)break;return y}return null};
+  const place=(pid,mid,s,d,dm,t,from)=>{
+    const pe=s+d;let me=s,msReal=0,meReal=0;
+    // a run already in progress counts from the actual time now, even outside working hours
+    if(mid){msReal=from||realAt(s);meReal=msReal+dm*36e5;book(mid,msReal,meReal);me=workAt(meReal)}
+    add(pid,s,pe);res.set(t.id,{s,e:Math.max(pe,me),pe,me,msReal,meReal,p:pid,m:mid||'',t});
+  };
   const fit=(pid,est,d)=>{let s=est;for(const[a,b]of busy[pid]){if(b<=s)continue;if(a>=s+d-1e-9)break;s=Math.max(s,b)}return s};
-  const fit2=(pid,mid,est,d,dm)=>{if(!mid)return fit(pid,est,d);let s=est;for(let g=0;g<300;g++){const a=fit(pid,s,d),b=fit(mid,a,dm);if(b-a<1e-9)return a;s=b}return s};
+  const fit2=(pid,mid,est,d,dm)=>{if(!mid)return fit(pid,est,d);let s=est;for(let g=0;g<300;g++){const a=fit(pid,s,d),from=realAt(a),c=clash(mid,from,from+dm*36e5);if(c==null)return a;const n=workAt(c);s=n>a+1e-9?n:a+.25}return s};
   const pcs=machines().map(m=>m.id);
   const mcandsFor=t=>needsPC(t)&&pcs.length?(t.mach&&busy[t.mach]?[t.mach]:pcs):[null];
   const bestFor=(pid,t,est,d,dm)=>{let b=null;for(const mid of mcandsFor(t)){const s=fit2(pid,mid,est,d,dm);if(!b||s<b.s-1e-9)b={pid,mid,s}}return b};
   const pend=all.filter(t=>t.st!=='done');
-  pend.filter(t=>t.st==='doing'&&busy[t.who]).forEach(t=>{const el=t.at?wh(new Date(t.at),new Date()):0,rem=Math.max(.25,(+t.h||0)-el),remPC=Math.max(.25,pcHours(t)-el);const b=bestFor(t.who,t,now,rem,remPC);place(t.who,b.mid,b.s,rem,remPC,t)});
+  pend.filter(t=>t.st==='doing'&&busy[t.who]).forEach(t=>{const el=t.at?wh(new Date(t.at),new Date()):0,rem=Math.max(.25,(+t.h||0)-el),remPC=Math.max(.25,pcHours(t)-(t.at?(Date.now()-t.at)/36e5:0));const b=bestFor(t.who,t,now,rem,remPC);place(t.who,b.mid,b.s,rem,remPC,t,Date.now())});
   const key=t=>[t.job.pr==='High'?0:t.job.pr==='Low'?2:1,t.job.due?Date.parse(t.job.due):9e15,t.job.c||0,t.ix];
   const cmp=(a,b)=>{const x=key(a),y=key(b);for(let i=0;i<x.length;i++)if(x[i]!==y[i])return x[i]-y[i];return 0};
   let left=pend.filter(t=>!res.has(t.id));
@@ -399,7 +412,7 @@ function lane(items,gaps,T,now,N,H,free){
   const seps=WD.slice(1,N).map((d,i)=>`<div class="dsep" style="left:${pc((i+1)*H)}"></div>`).join('');
   const fr=free&&free[0]<T?`<div class="free" style="left:${pc(free[0])};width:${pc(T-free[0])}" title="Free capacity ${hrs(T-free[0])}"></div>`:'';
   const gapEl=gaps.map(g=>`<div class="gap" style="left:${pc(g[0])};width:${pc(g[1]-g[0])}" title="${esc(g[2])} ${hrs(g[1]-g[0])}"></div>`).join('');
-  const blocks=items.map(it=>{const r=it.r,t=r.t,e=Math.min(r.e,T),c=stageColor(t.name);return`<button class="blk ${t.st==='doing'?'doing':''}" style="left:${pc(r.s)};width:calc(${pc(e-r.s)} - 2px);background:${c};color:${c}" data-task="${esc(t.id)}" title="${esc(t.job.name+' — '+t.name+' · '+(person(r.p)?.name||'')+(r.m?' on '+(person(r.m)?.name||''):'')+' · '+when(r.s)+'–'+clk(r.e,1).hm)}"><b style="color:#fff">${esc(it.top)}</b><i style="color:#fff">${esc(it.sub)}</i></button>`}).join('');
+  const blocks=items.map(it=>{const r=it.r,t=r.t,e=Math.min(r.e,T),c=stageColor(t.name);return`<button class="blk ${t.st==='doing'?'doing':''}" style="left:${pc(r.s)};width:calc(${pc(e-r.s)} - 2px);background:${c};color:${c}" data-task="${esc(t.id)}" title="${esc(t.job.name+' — '+t.name+' · '+(person(r.p)?.name||'')+(r.m?' on '+(person(r.m)?.name||''):'')+' · '+when(r.s)+'–'+clk(r.e,1).hm+(r.m?' · '+pcDone(r):''))}"><b style="color:#fff">${esc(it.top)}</b><i style="color:#fff">${esc(it.sub)}</i></button>`}).join('');
   return`<div class="lane" style="--hw:calc(100% / ${T})">${seps}${fr}${gapEl}${blocks}<div class="now" style="left:${pc(now)}" title="Now"></div></div>`;
 }
 const RANGES=[['2d','Next 2 days'],['1w','Next week'],['2w','Next 2 weeks']];
@@ -466,7 +479,7 @@ function vPipeline(){
     const waits=(t.deps||[]).map(d=>findTask(d)).filter(x=>x.t&&x.t.st!=='done');
     const wTxt=waits.map(x=>{const rr=S.res.get(x.t.id);return`${x.t.name}${x.j.id!==t.job.id?' ('+x.j.name+')':''} — ${rr?esc(person(rr.p)?.name||'')+', ready '+esc(when(rr.e,1)):'unscheduled'}`}).join('; ');
     const btn=readOnly?'':t.st==='doing'?`<button class="sm pri" data-act="done" data-id="${esc(t.id)}">Mark done</button>`:waits.length?'':`<button class="sm" data-act="start" data-id="${esc(t.id)}">Start</button>`;
-    html+=`<div class="item ${first&&!waits.length?'next':''}" style="--c:${stageColor(t.name)}"><div class="t">${c.hm}–${clk(r.e,1).hm}${clk(r.e,1).i!==c.i?' <small>ends '+esc(dayName(clk(r.e,1).d,true))+'</small>':''}</div><div>${jobNo(t.job)}<b>${esc(t.job.name)}</b>${t.job.mw!=null?` <span class="chip">${esc(t.job.mw)} MW</span>`:''} — ${esc(t.name)} <span class="chip">${hrs(r.m===me?pcHours(t):t.h)}</span>${r.m&&r.m!==me?` <span class="chip">on ${esc(person(r.m)?.name||'')}</span>`:''}${r.m===me?` <span class="chip">${esc(person(r.p)?.name||'')}</span>`:''}${t.st==='doing'?' <span class="chip ok">in progress</span>':''}${waits.length?`<small>Waiting on: ${esc(wTxt)}</small>`:''}</div><div>${btn}</div></div>`;
+    html+=`<div class="item ${first&&!waits.length?'next':''}" style="--c:${stageColor(t.name)}"><div class="t">${c.hm}–${clk(r.e,1).hm}${clk(r.e,1).i!==c.i?' <small>ends '+esc(dayName(clk(r.e,1).d,true))+'</small>':''}</div><div>${jobNo(t.job)}<b>${esc(t.job.name)}</b>${t.job.mw!=null?` <span class="chip">${esc(t.job.mw)} MW</span>`:''} — ${esc(t.name)} <span class="chip">${hrs(r.m===me?pcHours(t):t.h)}</span>${r.m&&r.m!==me?` <span class="chip">on ${esc(person(r.m)?.name||'')}</span>`:''}${r.m===me?` <span class="chip">${esc(person(r.p)?.name||'')}</span>`:''}${r.m?' <span class="chip">'+esc(pcDone(r))+'</span>':''}${t.st==='doing'?' <span class="chip ok">in progress</span>':''}${waits.length?`<small>Waiting on: ${esc(wTxt)}</small>`:''}</div><div>${btn}</div></div>`;
     first=false;
   }
   return sel+`<div class="row" style="margin-top:10px"><button class="sm" id="copyme">Copy my plan for Teams</button></div>`+html;
@@ -493,7 +506,7 @@ function vJobs(){
       <td class="num">${needsPC(t)?'<small class="note">Analyst</small> ':''}<input type="number" min="0.25" step="0.25" value="${esc(t.h)}" data-f="h" data-id="${esc(t.id)}" aria-label="${needsPC(t)?'Analyst hours':'Hours'}" style="width:80px" ${readOnly?'disabled':''}>${needsPC(t)?`<br><small class="note">PC</small> <input type="number" min="0.25" step="0.25" value="${esc(pcHours(t))}" data-f="ph" data-id="${esc(t.id)}" aria-label="PC hours" style="width:80px;margin-top:4px" ${readOnly?'disabled':''}>`:''}</td>
       <td><select data-f="who" data-id="${esc(t.id)}" ${readOnly?'disabled':''}><option value="">Auto${r&&!t.who?' ('+esc(person(r.p)?.name||'')+')':''}</option>${elig.map(p=>`<option value="${esc(p.id)}" ${t.who===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select>${needsPC(t)?pcSelect(t,r):''}</td>
       <td><select data-f="st" data-id="${esc(t.id)}" ${readOnly?'disabled':''}>${[['todo','To do'],['doing','In progress'],['done','Done']].map(([v,l])=>`<option value="${v}" ${t.st===v?'selected':''}>${l}</option>`).join('')}</select></td>
-      <td>${t.st==='done'?'—':r?esc(when(r.s))+' → '+esc(clk(r.e,1).hm):'<span style="color:var(--idle)">not scheduled</span>'}</td>
+      <td>${t.st==='done'?'—':r?esc(when(r.s))+' → '+esc(clk(r.pe,1).hm)+(r.m?'<br><small class="note">'+esc(pcDone(r))+'</small>':''):'<span style="color:var(--idle)">not scheduled</span>'}</td>
       <td><button class="sm" data-task="${esc(t.id)}">Details</button></td></tr>`}).join('');
     return`<div class="card" data-find="${esc([j.no,j.name,j.site].join(' ').toLowerCase())}"><div class="jhead">${jobNo(j)}<h3>${esc(j.name)}</h3>${j.site?`<span class="chip">${esc(j.site)}</span>`:''}<label class="ck" style="font-size:13px;color:var(--mut)">Capacity <input type="number" min="0" step="0.1" value="${j.mw!=null?esc(j.mw):''}" data-jmw="${esc(j.id)}" aria-label="Capacity in MW" style="width:90px;min-height:36px;padding:4px 8px" ${readOnly?'disabled':''}> MW</label><span class="chip">${esc(j.pr||'Normal')} priority</span>${j.due?`<span class="chip">Due ${esc(new Date(j.due+'T00:00').toLocaleDateString('en-IN',{day:'numeric',month:'short'}))}</span>`:''}${status}
       <span class="prog">${j.tasks.map(t=>`<i style="background:${t.st==='done'?stageColor(t.name):t.st==='doing'?'color-mix(in srgb,'+stageColor(t.name)+' 50%,transparent)':''}"></i>`).join('')}</span>
@@ -512,7 +525,7 @@ function vTeam(){
   const ppl=cfg.people.map((p,i)=>`<tr><td><input value="${esc(p.name)}" data-pf="name" data-i="${i}" ${dis}></td><td>${ROLES.map(r=>`<label class="ck" style="display:inline-flex;margin-right:12px"><input type="checkbox" data-pr="${r}" data-i="${i}" ${(p.roles||[]).includes(r)?'checked':''} ${dis||(roleLocked(p,r)?'disabled title="Remote PC can\'t be combined with people roles"':'')}>${r}</label>`).join('')}</td><td>${readOnly?'':`<button class="sm warn" data-delp="${i}">Remove</button>`}</td></tr>`).join('');
   const stg=cfg.stages.map((s,i)=>`<tr><td><span class="dot" style="--c:${COLORS[i%COLORS.length]}"></span><input value="${esc(s.name)}" data-sf="name" data-i="${i}" ${dis}></td><td><select data-sf="role" data-i="${i}" ${dis}>${ROLES.filter(x=>x!==PCR).map(r=>`<option ${s.role===r?'selected':''}>${r}</option>`).join('')}</select>${stageNeedsPC(s)?' <span class="chip">+ Remote PC</span>':''}</td><td class="num"><input type="number" min="0.25" step="0.25" value="${esc(s.h)}" data-sf="h" data-i="${i}" aria-label="${stageNeedsPC(s)?'Analyst hours':'Hours'}" style="width:90px" ${dis}>${stageNeedsPC(s)?` <small class="note">analyst</small><br><input type="number" min="0.25" step="0.25" value="${esc(pcHours(s))}" data-sf="ph" data-i="${i}" aria-label="PC hours" style="width:90px;margin-top:4px" ${dis}> <small class="note">PC</small>`:''}</td><td style="white-space:nowrap">${readOnly?'':`<button class="sm" data-smv="-1" data-i="${i}" ${i===0?'disabled':''} aria-label="Move up">↑</button> <button class="sm" data-smv="1" data-i="${i}" ${i===cfg.stages.length-1?'disabled':''} aria-label="Move down">↓</button> ${stageNeedsPC(s)?'':`<button class="sm warn" data-sdel="${i}">Remove</button>`}`}</td></tr>`).join('');
   const st=cfg.set,dn=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
-  return`<h2 style="margin-top:0">Team</h2><p class="note">A person can take any step whose role is ticked. Ticking Analyst for the coordinator or QC lead lets them pick up analysis work when they would otherwise be idle. Rows with <b>Remote PC</b> are processing machines: Ortho creation books an analyst and a free PC together.</p>
+  return`<h2 style="margin-top:0">Team</h2><p class="note">A person can take any step whose role is ticked. Ticking Analyst for the coordinator or QC lead lets them pick up analysis work when they would otherwise be idle. Rows with <b>Remote PC</b> are processing machines: Ortho creation books an analyst and a free PC together. PCs run 24 hours a day, including non-working days; people only in working time.</p>
   <div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>Roles</th><th></th></tr></thead><tbody>${ppl}</tbody></table></div>
   ${readOnly?'':'<button class="sm" id="addp" style="margin-top:10px">Add person</button>'}
   <h2>Standard job steps</h2><p class="note">Enter how long each step takes for a <b>10 MW</b> plant. A job's hours are scaled by its capacity (a 50 MW job gets 5× these hours) and by its Effort ×. Changing these affects new jobs only; existing jobs keep their own hours.</p>
@@ -534,7 +547,7 @@ function drawer(id){
   const crossDeps=(t.deps||[]).filter(d=>!j.tasks.some(x=>x.id===d)).map(d=>cross.find(c=>c.id===d)).filter(Boolean);
   dr.innerHTML=`<div class="row" style="justify-content:space-between;align-items:center;margin-bottom:10px"><b class="note">${j.no?esc(j.no)+' · ':''}${esc(j.name)}</b><button class="sm" id="dclose">Close</button></div>
   <h2 style="margin:0 0 4px"><span class="dot" style="--c:${stageColor(t.name)}"></span>${esc(t.name)}</h2>
-  <p class="note" style="margin-top:0">${t.st==='done'?'Done':r?esc(person(r.p)?.name||'')+' · '+esc(when(r.s))+' → '+esc(when(r.e,1)):'Not scheduled'}${r&&r.m?' · on '+esc(person(r.m)?.name||''):''}</p>
+  <p class="note" style="margin-top:0">${t.st==='done'?'Done':r?esc(person(r.p)?.name||'')+' · '+esc(when(r.s))+' → '+esc(when(r.e,1)):'Not scheduled'}${r&&r.m?' · on '+esc(person(r.m)?.name||'')+' · '+esc(pcDone(r)):''}</p>
   <label>${needsPC(t)?'Analyst hours':'Hours'}<input type="number" min="0.25" step="0.25" value="${esc(t.h)}" data-f="h" data-id="${esc(id)}" ${dis}></label>
   ${needsPC(t)?`<label>PC hours<input type="number" min="0.25" step="0.25" value="${esc(pcHours(t))}" data-f="ph" data-id="${esc(id)}" ${dis}></label>`:''}
   <label>Owner<select data-f="who" data-id="${esc(id)}" ${dis}><option value="">Auto (earliest finish)</option>${humans().filter(p=>(p.roles||[]).includes(t.role)).map(p=>`<option value="${esc(p.id)}" ${t.who===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select></label>

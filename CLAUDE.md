@@ -44,6 +44,7 @@ This produces `teams-package/JobPipeline-teams-app.zip`. The manifest is schema 
   - `no` is the user-facing **Job ID** (`JOB-0001`…). The last number issued is kept in `cfg.set.jobSeq` so numbers aren't reused. Jobs created before this have none.
   - The Reports tab (`report()`) counts finished steps backwards from `doneAt` and unfinished steps from the current schedule. Deleted jobs drop out of reports.
 - Remote PC steps have separate durations: `h` (analyst) and `ph` (PC), on both stages and tasks; `ph` falls back to `h`. Both start together and the next step waits for the longer one.
+- PCs run 24 hours, every day: they are booked in clock time (`realAt` / `workAt` convert). A run starts only in working hours, with an analyst.
 - `task = { id, name, role, h, deps[], who, st:'todo'|'doing'|'done', at, doneAt, pc, mach }`
   - `who` / `mach` empty = auto-assign. Starting or finishing a step locks in its assigned person and PC.
 
