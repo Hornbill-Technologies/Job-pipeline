@@ -200,6 +200,8 @@ function findTask(id){for(const j of jobs){const t=j.tasks.find(x=>x.id===id);if
 /* ---------- views ---------- */
 const view=()=>(location.hash||'#schedule').slice(1);
 function render(){
+  // Not connected: keep the sign-in or error message up. Anything typed here would never be saved.
+  if(!db)return;
   WD=workdays(120);S=schedule();
   const v=['schedule','pipeline','jobs','reports','team'].includes(view())?view():'schedule';
   document.querySelectorAll('#nav a').forEach(a=>a.classList.toggle('on',a.getAttribute('href')==='#'+v));
