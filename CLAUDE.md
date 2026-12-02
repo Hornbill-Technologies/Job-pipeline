@@ -39,8 +39,10 @@ This produces `teams-package/JobPipeline-teams-app.zip`. The manifest is schema 
   - Default people: Analyst 1–3, QC lead, Coordinator, Old PC (`pc1`), New PC (`pc2`).
   - Stages (standard flow, in order): Input data quality check, Ortho creation (`pc:true`, needs an analyst **and** a Remote PC at the same time), Ortho editing & overlay, Anomalies detection, Module mapping (all Analyst), Quality Control (QC), Report out (Coordinator). `h` = hours **for a 10 MW plant**. Users can add, reorder and remove standard steps; Ortho creation can't be removed.
   - `set.stick`: keep a job's same-role steps with the same person unless that delays the step by more than this many hours.
-- `job = { id, name, site, pr:'High'|'Normal'|'Low', due:'YYYY-MM-DD', mw, mult, c, tasks[] }`
+- `job = { id, no, name, site, pr:'High'|'Normal'|'Low', due:'YYYY-MM-DD', mw, mult, c, tasks[] }`
   - Step hours at creation = stage `h` × (`mw`/10, if MW is given) × `mult` (Effort ×), rounded to 0.25 h. Editing MW on an existing job rescales its unfinished steps.
+  - `no` is the user-facing **Job ID** (`JOB-0001`…). The last number issued is kept in `cfg.set.jobSeq` so numbers aren't reused. Jobs created before this have none.
+  - The Reports tab (`report()`) counts finished steps backwards from `doneAt` and unfinished steps from the current schedule. Deleted jobs drop out of reports.
 - `task = { id, name, role, h, deps[], who, st:'todo'|'doing'|'done', at, doneAt, pc, mach }`
   - `who` / `mach` empty = auto-assign. Starting or finishing a step locks in its assigned person and PC.
 
