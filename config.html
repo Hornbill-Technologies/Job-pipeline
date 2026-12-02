@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Job Pipeline — add tab</title>
+<style>body{font:15px/1.5 "Segoe UI",system-ui,sans-serif;padding:24px;color:#17202a}h1{font-size:20px;margin:0 0 8px}p{color:#5d6b78;max-width:520px}</style>
+</head>
+<body>
+<h1>Job pipeline</h1>
+<p>Adds the team's job scheduler to this channel. Jobs, tasks and assignments are stored in a SharePoint list on this Team's site, so everyone in the Team sees the same plan.</p>
+<p>Click <b>Save</b> to add the tab.</p>
+<script src="https://res.cdn.office.net/teams-js/2.22.0/js/MicrosoftTeams.min.js"></script>
+<script>
+(async () => {
+  await microsoftTeams.app.initialize();
+  const base = location.origin + location.pathname.replace(/[^/]*$/, "");
+  microsoftTeams.pages.config.registerOnSaveHandler(async (evt) => {
+    await microsoftTeams.pages.config.setConfig({
+      entityId: "job-pipeline",
+      suggestedDisplayName: "Pipeline",
+      contentUrl: base + "index.html",
+      websiteUrl: base + "index.html"
+    });
+    evt.notifySuccess();
+  });
+  microsoftTeams.pages.config.setValidityState(true);
+})();
+</script>
+</body>
+</html>
