@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Job Pipeline Scheduler</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calm operations board for a drone-survey processing team; work first.
+   IDEA: a dispatch board — one lane per person, jobs flowing left to right through the 7 stages.
+   PICTURE: the live lane chart itself, idle gaps hatched in coral so they jump out.
+   COLOUR and TYPE: white / near-black ink, seven stage colours, coral for idle only; IBM Plex Sans + Condensed for labels.
+   LAYOUT: thin top bar with tabs, KPIs row, lanes full width; other tabs are single calm columns. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1419);--ink:light-dark(#17202a,#e6ebf0);--mut:light-dark(#5d6b78,#93a1ae);--line:light-dark(#e3e8ed,#253039);--soft:light-dark(#f4f6f8,#161e25);--idle:#e5533d;--acc:light-dark(#17202a,#e6ebf0)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
+.cond{font-family:"IBM Plex Sans Condensed","IBM Plex Sans",sans-serif}
+header{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;padding:14px max(4vw,16px);border-bottom:1px solid var(--line)}
+h1{font-size:22px;line-height:1.1;margin:0;font-weight:600}
+nav{display:flex;gap:4px;flex-wrap:wrap}
+nav a{padding:10px 14px;border-radius:8px;color:var(--mut);text-decoration:none;font-weight:500;min-height:44px;display:flex;align-items:center}
+nav a.on{background:var(--soft);color:var(--ink)}
+#mode{margin-left:auto;font-size:13px;color:var(--mut)}
+main{padding:20px max(4vw,16px) 60px;max-width:1500px;margin:auto}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:18px}
+.kpi{background:var(--soft);border-radius:10px;padding:12px 14px}
+.kpi b{display:block;font-size:26px;line-height:1.1;font-weight:600}
+.kpi span{font-size:13px;color:var(--mut)}
+.scroll{overflow-x:auto}
+.gantt{min-width:880px}
+.grow{display:grid;grid-template-columns:170px minmax(0,1fr);align-items:stretch;border-bottom:1px solid var(--line)}
+.who{padding:10px 10px 10px 0;font-size:14px}
+.who small{display:block;color:var(--mut);font-size:12px}
+.lane{position:relative;height:62px;background-image:repeating-linear-gradient(90deg,transparent 0 calc(var(--hw) - 1px),var(--line) calc(var(--hw) - 1px) var(--hw))}
+.dhead{display:flex}.dhead div{border-left:1px solid var(--line);padding:4px 8px;font-size:13px;color:var(--mut)}
+.dsep{position:absolute;top:0;bottom:0;border-left:1.5px solid light-dark(#c9d2da,#3a4752)}
+.blk{position:absolute;top:8px;bottom:8px;border-radius:6px;color:#fff;padding:3px 7px;font-size:12px;line-height:1.25;overflow:hidden;cursor:pointer;border:0;text-align:left;font-family:inherit}
+.blk:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,nav a:focus-visible{outline:2px solid #3b82f6;outline-offset:2px}
+.blk b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.blk i{font-style:normal;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;opacity:.9}
+.blk.doing{box-shadow:inset 0 0 0 2px #fff,0 0 0 2px currentColor}
+.gap{position:absolute;top:8px;bottom:8px;border-radius:6px;background:repeating-linear-gradient(135deg,color-mix(in srgb,var(--idle) 32%,transparent) 0 5px,transparent 5px 10px);border:1px dashed var(--idle)}
+.free{position:absolute;top:22px;bottom:22px;border-radius:4px;background:var(--soft)}
+.now{position:absolute;top:0;bottom:0;border-left:2px solid var(--idle);z-index:2}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin:14px 0 0;font-size:13px;color:var(--mut)}
+.legend span::before{content:"";display:inline-block;width:11px;height:11px;border-radius:3px;background:var(--c);margin-right:6px;vertical-align:-1px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;padding:3px;margin:0 0 12px;gap:2px}.seg button{border:0;min-height:38px;border-radius:7px;color:var(--mut)}.seg button.on{background:var(--soft);color:var(--ink)}
+h2{font-size:20px;margin:28px 0 10px;font-weight:600}
+.note{color:var(--mut);font-size:13px}
+.card{border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:14px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+label{display:flex;flex-direction:column;font-size:13px;color:var(--mut);gap:4px}
+input,select{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 10px;min-height:44px}
+input[type=checkbox]{min-height:auto;width:18px;height:18px}
+.ck{flex-direction:row;align-items:center;gap:6px;color:var(--ink);font-size:14px}
+button{font:inherit;font-weight:500;min-height:44px;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+button.pri{background:var(--acc);color:var(--bg);border-color:var(--acc)}
+button.sm{min-height:36px;padding:4px 10px;font-size:13px}
+button.warn{border-color:var(--idle);color:var(--idle)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;font-weight:500;color:var(--mut);font-size:13px;padding:6px 8px;border-bottom:1px solid var(--line)}
+td{padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
+td input,td select{min-height:38px;padding:5px 8px}
+.num{text-align:right;white-space:nowrap}
+.dot{display:inline-block;width:10px;height:10px;border-radius:3px;background:var(--c);margin-right:6px}
+.chip{display:inline-block;font-size:12px;padding:2px 8px;border-radius:99px;background:var(--soft);color:var(--mut);white-space:nowrap}
+.chip.late{background:color-mix(in srgb,var(--idle) 18%,transparent);color:var(--idle)}
+.chip.ok{color:light-dark(#2f7a3d,#7fd08d)}
+.jhead{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-bottom:8px}
+.jhead h3{margin:0;font-size:17px}
+.prog{display:flex;gap:3px}.prog i{width:22px;height:6px;border-radius:3px;background:var(--line)}
+.day{margin:18px 0 6px;font-weight:600}
+.item{display:grid;grid-template-columns:120px minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 12px;border-left:4px solid var(--c);background:var(--soft);border-radius:8px;margin-bottom:8px}
+.item .t{font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:500}
+.item small{display:block;color:var(--mut)}
+.item.next{outline:2px solid var(--c)}
+#drawer{position:fixed;top:0;right:0;bottom:0;width:min(420px,100%);background:var(--bg);border-left:1px solid var(--line);box-shadow:-8px 0 30px rgba(0,0,0,.15);padding:20px;overflow:auto;transform:translateX(105%);transition:transform .2s;z-index:10}
+#drawer.open{transform:none}
+#drawer label{margin-bottom:12px}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--acc);color:var(--bg);padding:10px 16px;border-radius:8px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:20}
+#toast.show{opacity:1}
+.empty{padding:30px;text-align:center;color:var(--mut);border:1px dashed var(--line);border-radius:12px}
+@media(prefers-reduced-motion:reduce){#drawer,#toast{transition:none}}
+@media(max-width:600px){.item{grid-template-columns:1fr}.grow{grid-template-columns:110px minmax(0,1fr)}#mode{margin-left:0;width:100%}table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header>
+  <h1>Job pipeline</h1>
+  <nav id="nav">
+    <a href="#schedule">Schedule</a>
+    <a href="#pipeline">My pipeline</a>
+    <a href="#jobs">Jobs</a>
+    <a href="#team">Team &amp; settings</a>
+  </nav>
+  <span id="mode">Loading…</span>
+</header>
+<main id="view"><div class="empty">Loading the schedule…</div></main>
+<aside id="drawer" aria-label="Task details"></aside>
+<div id="toast" role="status"></div>
+<script src="https://res.cdn.office.net/teams-js/2.22.0/js/MicrosoftTeams.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@3.27.0/lib/msal-browser.min.js"></script>
+<script src="config.js"></script>
+<script src="store.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const clone=o=>JSON.parse(JSON.stringify(o));
+const pad=n=>String(n).padStart(2,'0');
+const uid=p=>p+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const ROLES=['Analyst','QC','Coordinator','Remote PC'];
+const COLORS=['#4f7fe0','#1f9e8f','#7c5fd6','#d9732c','#c2478e','#2f8f46','#7a6a2c','#3c6e91','#b04a4a'];
+const DEF={
+  people:[{id:'p1',name:'Analyst 1',roles:['Analyst']},{id:'p2',name:'Analyst 2',roles:['Analyst']},{id:'p3',name:'Analyst 3',roles:['Analyst']},{id:'p4',name:'QC lead',roles:['QC']},{id:'p5',name:'Coordinator',roles:['Coordinator']},{id:'pc1',name:'Old PC',roles:['Remote PC']},{id:'pc2',name:'New PC',roles:['Remote PC']}],
+  stages:[{k:'iqc',name:'Input data quality check',role:'Analyst',h:1},{k:'orc',name:'Ortho creation',role:'Analyst',h:4,pc:true},{k:'ore',name:'Ortho editing & overlay',role:'Analyst',h:3},{k:'anm',name:'Anomalies detection',role:'Analyst',h:4},{k:'mod',name:'Module mapping',role:'Analyst',h:3},{k:'qc',name:'Quality Control',role:'QC',h:2},{k:'rep',name:'Report out',role:'Coordinator',h:2}],
+  set:{dayStart:'09:30',hours:8,days:[1,2,3,4,5],horizon:5,stick:2}
+};
+let cfg=clone(DEF),jobs=[],db=null,local=false,readOnly=false,S=null,openTask=null;
+const ls={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+
+function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(toast.h);toast.h=setTimeout(()=>t.classList.remove('show'),2600)}
+function stageColor(name){const i=cfg.stages.findIndex(s=>s.name===name);return COLORS[(i<0?7:i)%COLORS.length]}
+function person(id){return cfg.people.find(p=>p.id===id)}
+
+/* ---------- working calendar ---------- */
+const isWork=d=>cfg.set.days.includes(d.getDay());
+function dstart(d){const[h,m]=cfg.set.dayStart.split(':').map(Number);const x=new Date(d);x.setHours(h||0,m||0,0,0);return x}
+function workdays(n){const out=[];const d=new Date();d.setHours(0,0,0,0);for(let g=0;out.length<n&&g<400;g++){if(isWork(d))out.push(new Date(d));d.setDate(d.getDate()+1)}return out}
+let WD=[];
+function nowT(){const H=cfg.set.hours,t=new Date();const d0=WD[0];if(!d0)return 0;const td=new Date();td.setHours(0,0,0,0);if(+d0!==+td)return 0;return Math.max(0,Math.min(H,(t-dstart(t))/36e5))}
+function wh(a,b){if(b<=a)return 0;let t=0;const d=new Date(a);d.setHours(0,0,0,0);const H=cfg.set.hours;for(let i=0;i<60&&d<=b;i++){if(isWork(d)){const s=+dstart(d),e=s+H*36e5,lo=Math.max(s,+a),hi=Math.min(e,+b);if(hi>lo)t+=(hi-lo)/36e5}d.setDate(d.getDate()+1)}return t}
+function clk(t,end){const H=cfg.set.hours;let i=Math.floor(t/H+1e-9),r=t-i*H;if(end&&r<1e-9&&i>0){i--;r=H}const[hh,mm]=cfg.set.dayStart.split(':').map(Number);const m=hh*60+mm+Math.round(r*60);return{i,d:WD[i],hm:pad(Math.floor(m/60)%24)+':'+pad(m%60)}}
+function dayName(d,short){if(!d)return'later';const td=new Date();td.setHours(0,0,0,0);const tm=new Date(td);tm.setDate(td.getDate()+1);if(+d===+td)return'Today';if(+d===+tm)return'Tomorrow';return d.toLocaleDateString('en-IN',short?{weekday:'short',day:'numeric'}:{weekday:'short',day:'numeric',month:'short'})}
+const when=(t,end)=>{const c=clk(t,end);return dayName(c.d,true)+' '+c.hm};
+const hrs=h=>(Math.round(h*100)/100)+'h';
+
+/* ---------- scheduler: dependency-aware list scheduling with gap filling; PC steps need a person AND a free remote PC ---------- */
+const PCR='Remote PC';
+const isMachine=p=>!!p&&(p.roles||[]).includes(PCR);
+const machines=()=>cfg.people.filter(isMachine);
+const humans=()=>cfg.people.filter(p=>!isMachine(p));
+const stageNeedsPC=s=>s.pc!=null?!!s.pc:s.k==='orc';
+const needsPC=t=>t.pc!=null?!!t.pc:/-orc$/.test(t.id||'');
+function schedule(){
+  const now=nowT(),all=[];
+  jobs.forEach(j=>j.tasks.forEach((t,ix)=>all.push(Object.assign({},t,{job:j,ix}))));
+  const byId=new Map(all.map(t=>[t.id,t])),busy={},res=new Map(),unsched=[];
+  cfg.people.forEach(p=>busy[p.id]=[]);
+  const add=(id,s,e)=>{if(!id||!busy[id])return;busy[id].push([s,e]);busy[id].sort((a,b)=>a[0]-b[0])};
+  const place=(pid,mid,s,e,t)=>{add(pid,s,e);add(mid,s,e);res.set(t.id,{s,e,p:pid,m:mid||'',t})};
+  const fit=(pid,est,d)=>{let s=est;for(const[a,b]of busy[pid]){if(b<=s)continue;if(a>=s+d-1e-9)break;s=Math.max(s,b)}return s};
+  const fit2=(pid,mid,est,d)=>{if(!mid)return fit(pid,est,d);let s=est;for(let g=0;g<300;g++){const a=fit(pid,s,d),b=fit(mid,a,d);if(b-a<1e-9)return a;s=b}return s};
+  const pcs=machines().map(m=>m.id);
+  const mcandsFor=t=>needsPC(t)&&pcs.length?(t.mach&&busy[t.mach]?[t.mach]:pcs):[null];
+  const bestFor=(pid,t,est,d)=>{let b=null;for(const mid of mcandsFor(t)){const s=fit2(pid,mid,est,d);if(!b||s<b.s-1e-9)b={pid,mid,s}}return b};
+  const pend=all.filter(t=>t.st!=='done');
+  pend.filter(t=>t.st==='doing'&&busy[t.who]).forEach(t=>{const rem=Math.max(.25,(+t.h||0)-(t.at?wh(new Date(t.at),new Date()):0));const b=bestFor(t.who,t,now,rem);place(t.who,b.mid,b.s,b.s+rem,t)});
+  const key=t=>[t.job.pr==='High'?0:t.job.pr==='Low'?2:1,t.job.due?Date.parse(t.job.due):9e15,t.job.c||0,t.ix];
+  const cmp=(a,b)=>{const x=key(a),y=key(b);for(let i=0;i<x.length;i++)if(x[i]!==y[i])return x[i]-y[i];return 0};
+  let left=pend.filter(t=>!res.has(t.id));
+  while(left.length){
+    const ready=left.filter(t=>(t.deps||[]).every(d=>{const x=byId.get(d);return!x||x.st==='done'||res.has(d)}));
+    if(!ready.length){unsched.push(...left);break}
+    ready.sort(cmp);const t=ready[0];left=left.filter(x=>x!==t);
+    const d=Math.max(.25,+t.h||0);
+    const est=Math.max(now,...(t.deps||[]).map(x=>res.get(x)?.e??0));
+    const cands=t.who&&busy[t.who]?[t.who]:humans().filter(p=>(p.roles||[]).includes(t.role)).map(p=>p.id);
+    if(!cands.length){unsched.push(t);continue}
+    let best=null;
+    for(const pid of cands){const b=bestFor(pid,t,est,d);if(!best||b.s<best.s-1e-9)best=b}
+    if(!t.who&&cfg.set.stick>0){
+      let prev=null;for(let i=t.ix-1;i>=0;i--){const o=t.job.tasks[i];if(o.role!==t.role)continue;prev=o.st==='done'?o.who:res.get(o.id)?.p;if(prev)break}
+      if(prev&&prev!==best.pid&&cands.includes(prev)){const b=bestFor(prev,t,est,d);if(b.s-best.s<=cfg.set.stick+1e-9)best=b}
+    }
+    place(best.pid,best.mid,best.s,best.s+d,t);
+  }
+  return{res,unsched,now,busy};
+}
+
+/* ---------- persistence: SharePoint lists via store.js ---------- */
+const q={};let pending=0;
+function enqueue(key,fn){
+  if(!db||readOnly)return;
+  pending++;
+  q[key]=(q[key]||Promise.resolve()).then(fn).catch(e=>{
+    if(e&&e.status===403){readOnly=true;toast('You have read-only access to the SharePoint site — ask the site owner for edit rights.');render()}
+    else toast('Could not save: '+((e&&e.message)||'error'));
+  }).finally(()=>pending--);
+}
+const saveJob=j=>{const c=clone(j);enqueue('job:'+j.id,()=>Store.saveJob(c))};
+const del=path=>{const id=path.split('/')[1];enqueue('job:'+id,()=>Store.deleteJob(id))};
+const saveCfg=()=>{const c=clone(cfg);enqueue('cfg',()=>Store.saveCfg(c))};
+function findTask(id){for(const j of jobs){const t=j.tasks.find(x=>x.id===id);if(t)return{j,t}}return{}}
+
+/* ---------- views ---------- */
+const view=()=>(location.hash||'#schedule').slice(1);
+function render(){
+  WD=workdays(120);S=schedule();
+  const v=['schedule','pipeline','jobs','team'].includes(view())?view():'schedule';
+  document.querySelectorAll('#nav a').forEach(a=>a.classList.toggle('on',a.getAttribute('href')==='#'+v));
+  $('#mode').textContent=readOnly?'Read only':'Synced to SharePoint'+(Store.userName?' · '+Store.userName:'');
+  $('#view').innerHTML=({schedule:vSchedule,pipeline:vPipeline,jobs:vJobs,team:vTeam})[v]();
+  if(openTask)drawer(openTask);
+}
+
+function lane(items,gaps,T,now,N,H,free){
+  const pc=x=>(x/T*100).toFixed(3)+'%';
+  const seps=WD.slice(1,N).map((d,i)=>`<div class="dsep" style="left:${pc((i+1)*H)}"></div>`).join('');
+  const fr=free&&free[0]<T?`<div class="free" style="left:${pc(free[0])};width:${pc(T-free[0])}" title="Free capacity ${hrs(T-free[0])}"></div>`:'';
+  const gapEl=gaps.map(g=>`<div class="gap" style="left:${pc(g[0])};width:${pc(g[1]-g[0])}" title="${esc(g[2])} ${hrs(g[1]-g[0])}"></div>`).join('');
+  const blocks=items.map(it=>{const r=it.r,t=r.t,e=Math.min(r.e,T),c=stageColor(t.name);return`<button class="blk ${t.st==='doing'?'doing':''}" style="left:${pc(r.s)};width:calc(${pc(e-r.s)} - 2px);background:${c};color:${c}" data-task="${esc(t.id)}" title="${esc(t.job.name+' — '+t.name+' · '+(person(r.p)?.name||'')+(r.m?' on '+(person(r.m)?.name||''):'')+' · '+when(r.s)+'–'+clk(r.e,1).hm)}"><b style="color:#fff">${esc(it.top)}</b><i style="color:#fff">${esc(it.sub)}</i></button>`}).join('');
+  return`<div class="lane" style="--hw:calc(100% / ${T})">${seps}${fr}${gapEl}${blocks}<div class="now" style="left:${pc(now)}" title="Now"></div></div>`;
+}
+function vSchedule(){
+  const H=cfg.set.hours,N=cfg.set.horizon,T=H*N,now=S.now;
+  if(!jobs.length)return`<div class="empty"><p>No jobs yet. Add a job and its seven steps will be scheduled across the team automatically.</p><button class="pri" data-go="jobs">Add the first job</button></div>`;
+  const gv=ls.get('pipeline-gview')==='job'?'job':'person';
+  const all=[...S.res.values()];
+  let tb=0,tg=0,rows='';
+  // person rows (also feed the KPIs)
+  const prow=cfg.people.map(p=>{
+    const mach=isMachine(p),iv=all.filter(r=>r.p===p.id||r.m===p.id).sort((a,b)=>a.s-b.s),inWin=iv.filter(r=>r.s<T);
+    const last=Math.min(T,Math.max(now,...iv.map(r=>r.e)));
+    let busyH=0,gaps=[],cur=now;
+    for(const r of inWin){const s=Math.max(r.s,now),e=Math.min(r.e,T);if(s>cur+1e-6)gaps.push([cur,s,'Idle — waiting on upstream work']);if(e>s)busyH+=e-Math.max(s,cur);cur=Math.max(cur,e)}
+    const gapH=gaps.reduce((a,g)=>a+g[1]-g[0],0);if(!mach){tb+=busyH;tg+=gapH}
+    const util=T>now?Math.round(busyH/(T-now)*100):0;
+    return`<div class="grow"><div class="who"><b>${esc(p.name)}</b><small>${esc((p.roles||[]).join(', '))} · ${util}% busy${gapH>0&&!mach?` · <span style="color:var(--idle)">${hrs(gapH)} idle</span>`:''}</small></div>${lane(inWin.map(r=>({r,top:r.t.job.name,sub:r.t.name+(mach?' · '+(person(r.p)?.name||''):r.m?' · '+(person(r.m)?.name||''):'')})),mach?[]:gaps,T,now,N,H,[last])}</div>`;
+  }).join('');
+  // job rows
+  let wait=0;
+  const prk=j=>[j.pr==='High'?0:j.pr==='Low'?2:1,j.due?Date.parse(j.due):9e15,j.c||0];
+  const jrow=[...jobs].filter(j=>j.tasks.some(t=>t.st!=='done')).sort((a,b)=>{const x=prk(a),y=prk(b);for(let i=0;i<3;i++)if(x[i]!==y[i])return x[i]-y[i];return 0}).map(j=>{
+    const iv=all.filter(r=>r.t.job.id===j.id).sort((a,b)=>a.s-b.s),inWin=iv.filter(r=>r.s<T);
+    const gaps=[];let cur=now;
+    for(const r of iv){if(r.s>cur+1e-6){const s=Math.max(cur,now),e=Math.min(r.s,T);if(e>s){gaps.push([s,e,'Waiting for a free team member']);wait+=e-s}}cur=Math.max(cur??0,r.e)}
+    const fin=iv.length?Math.max(...iv.map(r=>r.e)):null,fd=fin!==null?clk(fin,1):null;
+    const late=j.due&&fd&&fd.d&&fd.d>new Date(j.due+'T00:00');
+    const done=j.tasks.filter(t=>t.st==='done').length;
+    const sub=`${done}/${j.tasks.length} steps done${fin!==null?' · finish '+esc(when(fin,1)):''}${j.due?` · <span style="${late?'color:var(--idle)':''}">due ${esc(new Date(j.due+'T00:00').toLocaleDateString('en-IN',{day:'numeric',month:'short'}))}${late?' (late)':''}</span>`:''}`;
+    return`<div class="grow"><div class="who"><b>${esc(j.name)}</b><small>${j.mw!=null?esc(j.mw)+' MW · ':''}${esc(j.pr||'Normal')} · ${sub}</small></div>${lane(inWin.map(r=>({r,top:(person(r.p)?.name||'')+(r.m?' · '+(person(r.m)?.name||''):''),sub:r.t.name})),gaps,T,now,N,H,null)}</div>`;
+  }).join('');
+  rows=gv==='job'?(jrow||'<p class="note">All jobs are complete.</p>'):prow;
+  const lastEnd=Math.max(0,...all.map(r=>r.e));
+  const cap=humans().length*(T-now);
+  const active=jobs.filter(j=>j.tasks.some(t=>t.st!=='done')).length;
+  const head=`<div class="grow" style="border:0"><div></div><div class="dhead">${WD.slice(0,N).map(d=>`<div style="width:${100/N}%">${esc(dayName(d))}</div>`).join('')}</div></div>`;
+  const warn=S.unsched.length?`<p class="note" style="color:var(--idle)">${S.unsched.length} task(s) can't be scheduled — no one has the needed role, or the dependencies loop. Check Team &amp; settings.</p>`:'';
+  const k2=gv==='job'?`<div class="kpi"><b style="color:${wait>0?'var(--idle)':'inherit'}">${hrs(wait)}</b><span>jobs waiting for a free person</span></div>`:`<div class="kpi"><b style="color:${tg>0?'var(--idle)':'inherit'}">${hrs(tg)}</b><span>idle gaps (waiting on upstream)</span></div>`;
+  const seg=`<div class="seg" role="group" aria-label="Group schedule by"><button data-gview="person" class="${gv==='person'?'on':''}" aria-pressed="${gv==='person'}">By person</button><button data-gview="job" class="${gv==='job'?'on':''}" aria-pressed="${gv==='job'}">By job</button></div>`;
+  const tip=gv==='job'?'Each row is one job, with every step labelled by who does it. Hatched gaps are where the job sits waiting for someone to free up; to shorten them, raise the job\'s priority or let more people take that role.':'Click any block to change its owner, duration, status or dependencies. The plan re-optimises on every change: each step goes to whoever with the right role can finish it earliest, and short tasks are slotted into gaps.';
+  return`<div class="kpis">
+    <div class="kpi"><b>${cap?Math.round(tb/cap*100):0}%</b><span>team busy, next ${N} working days</span></div>
+    ${k2}
+    <div class="kpi"><b>${active}</b><span>jobs in progress</span></div>
+    <div class="kpi"><b>${lastEnd?esc(when(lastEnd,1)):'—'}</b><span>all current work done</span></div></div>
+  ${warn}${seg}<div class="scroll"><div class="gantt">${head}${rows}</div></div>
+  <div class="legend">${cfg.stages.map((s,i)=>`<span style="--c:${COLORS[i%COLORS.length]}">${esc(s.name)}</span>`).join('')}<span style="--c:repeating-linear-gradient(135deg,var(--idle) 0 2px,transparent 2px 4px)">${gv==='job'?'Waiting':'Idle gap'}</span></div>
+  <p class="note">${tip}</p>`;
+}
+
+function vPipeline(){
+  let me=ls.get('pipeline-me');if(!person(me))me=cfg.people[0]?.id;
+  const sel=`<label style="max-width:320px">Show the pipeline for<select id="me">${cfg.people.map(p=>`<option value="${esc(p.id)}" ${p.id===me?'selected':''}>${esc(p.name)}</option>`).join('')}</select></label>`;
+  const mine=[...S.res.values()].filter(r=>r.p===me||r.m===me).sort((a,b)=>a.s-b.s);
+  if(!mine.length)return sel+`<div class="empty" style="margin-top:16px">Nothing assigned right now.</div>`;
+  let html='',lastDay=-1,first=true;
+  for(const r of mine){
+    const t=r.t,c=clk(r.s);
+    if(c.i!==lastDay){html+=`<div class="day">${esc(dayName(c.d))}</div>`;lastDay=c.i}
+    const waits=(t.deps||[]).map(d=>findTask(d)).filter(x=>x.t&&x.t.st!=='done');
+    const wTxt=waits.map(x=>{const rr=S.res.get(x.t.id);return`${x.t.name}${x.j.id!==t.job.id?' ('+x.j.name+')':''} — ${rr?esc(person(rr.p)?.name||'')+', ready '+esc(when(rr.e,1)):'unscheduled'}`}).join('; ');
+    const btn=readOnly?'':t.st==='doing'?`<button class="sm pri" data-act="done" data-id="${esc(t.id)}">Mark done</button>`:waits.length?'':`<button class="sm" data-act="start" data-id="${esc(t.id)}">Start</button>`;
+    html+=`<div class="item ${first&&!waits.length?'next':''}" style="--c:${stageColor(t.name)}"><div class="t">${c.hm}–${clk(r.e,1).hm}${clk(r.e,1).i!==c.i?' <small>ends '+esc(dayName(clk(r.e,1).d,true))+'</small>':''}</div><div><b>${esc(t.job.name)}</b>${t.job.mw!=null?` <span class="chip">${esc(t.job.mw)} MW</span>`:''} — ${esc(t.name)} <span class="chip">${hrs(t.h)}</span>${r.m&&r.m!==me?` <span class="chip">on ${esc(person(r.m)?.name||'')}</span>`:''}${r.m===me?` <span class="chip">${esc(person(r.p)?.name||'')}</span>`:''}${t.st==='doing'?' <span class="chip ok">in progress</span>':''}${waits.length?`<small>Waiting on: ${esc(wTxt)}</small>`:''}</div><div>${btn}</div></div>`;
+    first=false;
+  }
+  return sel+`<div class="row" style="margin-top:10px"><button class="sm" id="copyme">Copy my plan for Teams</button></div>`+html;
+}
+
+function pcSelect(t,r){return` <select data-f="mach" data-id="${esc(t.id)}" ${readOnly?'disabled':''} aria-label="Remote PC" style="margin-top:4px"><option value="">Auto PC${r&&r.m&&!t.mach?' ('+esc(person(r.m)?.name||'')+')':''}</option>${machines().map(m=>`<option value="${esc(m.id)}" ${t.mach===m.id?'selected':''}>${esc(m.name)}</option>`).join('')}</select>`}
+function jobFinish(j){let e=-1;for(const t of j.tasks){const r=S.res.get(t.id);if(r)e=Math.max(e,r.e)}return e}
+function vJobs(){
+  const form=readOnly?'':`<div class="card"><h2 style="margin-top:0">New job</h2><form id="newjob" class="row">
+    <label style="flex:2 1 200px">Job / site name<input name="name" required placeholder="e.g. Kurnool 50 MW thermography"></label>
+    <label style="flex:1 1 140px">Client<input name="site"></label>
+    <label>Priority<select name="pr"><option>Normal</option><option>High</option><option>Low</option></select></label>
+    <label>Due date<input type="date" name="due"></label>
+    <label>Capacity (MW)<input type="number" name="mw" min="0" step="0.1" placeholder="e.g. 50" style="width:120px"></label>
+    <label title="Extra multiplier on top of capacity, e.g. 1.5 for difficult terrain or poor data">Effort ×<input type="number" name="mult" value="1" min="0.25" step="0.25" style="width:90px"></label>
+    <button class="pri">Add job</button></form>
+    <p class="note">Creates the ${cfg.stages.length} steps in sequence (${esc(cfg.stages.map(s=>s.name).join(' → '))}) with hours scaled from the 10 MW defaults in Team &amp; settings by the job's capacity (leave capacity empty to use the 10 MW hours as they are).</p></div>`;
+  const list=[...jobs].sort((a,b)=>(a.tasks.every(t=>t.st==='done'))-(b.tasks.every(t=>t.st==='done'))||(b.c||0)-(a.c||0)).map(j=>{
+    const fin=jobFinish(j),done=j.tasks.every(t=>t.st==='done');
+    const fd=fin>=0?clk(fin,1):null;const late=j.due&&fd&&fd.d&&fd.d>new Date(j.due+'T00:00');
+    const status=done?'<span class="chip ok">Complete</span>':fd?`<span class="chip ${late?'late':''}">Est. finish ${esc(when(fin,1))}${late?' · after due date':''}</span>`:'';
+    const rows=j.tasks.map((t,i)=>{const r=S.res.get(t.id);const elig=humans().filter(p=>(p.roles||[]).includes(t.role));
+      return`<tr><td><span class="dot" style="--c:${stageColor(t.name)}"></span>${esc(t.name)}</td><td>${esc(t.role)}</td>
+      <td class="num"><input type="number" min="0.25" step="0.25" value="${esc(t.h)}" data-f="h" data-id="${esc(t.id)}" style="width:80px" ${readOnly?'disabled':''}></td>
+      <td><select data-f="who" data-id="${esc(t.id)}" ${readOnly?'disabled':''}><option value="">Auto${r&&!t.who?' ('+esc(person(r.p)?.name||'')+')':''}</option>${elig.map(p=>`<option value="${esc(p.id)}" ${t.who===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select>${needsPC(t)?pcSelect(t,r):''}</td>
+      <td><select data-f="st" data-id="${esc(t.id)}" ${readOnly?'disabled':''}>${[['todo','To do'],['doing','In progress'],['done','Done']].map(([v,l])=>`<option value="${v}" ${t.st===v?'selected':''}>${l}</option>`).join('')}</select></td>
+      <td>${t.st==='done'?'—':r?esc(when(r.s))+' → '+esc(clk(r.e,1).hm):'<span style="color:var(--idle)">not scheduled</span>'}</td>
+      <td><button class="sm" data-task="${esc(t.id)}">Details</button></td></tr>`}).join('');
+    return`<div class="card"><div class="jhead"><h3>${esc(j.name)}</h3>${j.site?`<span class="chip">${esc(j.site)}</span>`:''}<label class="ck" style="font-size:13px;color:var(--mut)">Capacity <input type="number" min="0" step="0.1" value="${j.mw!=null?esc(j.mw):''}" data-jmw="${esc(j.id)}" aria-label="Capacity in MW" style="width:90px;min-height:36px;padding:4px 8px" ${readOnly?'disabled':''}> MW</label><span class="chip">${esc(j.pr||'Normal')} priority</span>${j.due?`<span class="chip">Due ${esc(new Date(j.due+'T00:00').toLocaleDateString('en-IN',{day:'numeric',month:'short'}))}</span>`:''}${status}
+      <span class="prog">${j.tasks.map(t=>`<i style="background:${t.st==='done'?stageColor(t.name):t.st==='doing'?'color-mix(in srgb,'+stageColor(t.name)+' 50%,transparent)':''}"></i>`).join('')}</span>
+      ${readOnly?'':`<button class="sm warn" style="margin-left:auto" data-deljob="${esc(j.id)}">Delete job</button>`}</div>
+      <div class="scroll"><table class="stack"><thead><tr><th>Step</th><th>Role</th><th class="num">Hours</th><th>Owner</th><th>Status</th><th>Scheduled</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+      ${readOnly?'':`<form class="row addtask" data-job="${esc(j.id)}" style="margin-top:10px"><label style="flex:2 1 160px">Extra step<input name="name" required placeholder="e.g. Client review call"></label><label>Role<select name="role">${ROLES.filter(x=>x!==PCR).map(r=>`<option>${r}</option>`).join('')}</select></label><label>Hours<input type="number" name="h" value="1" min="0.25" step="0.25" style="width:80px"></label><label>After<select name="after">${j.tasks.map(t=>`<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</select></label><button class="sm">Add step</button></form>`}</div>`;
+  }).join('');
+  return form+(list||`<div class="empty">No jobs yet.</div>`);
+}
+
+const PC='Remote PC';
+function roleLocked(p,r){const has=p.roles||[];return r===PC?has.some(x=>x!==PC):has.includes(PC)}
+function vTeam(){
+  const dis=readOnly?'disabled':'';
+  const ppl=cfg.people.map((p,i)=>`<tr><td><input value="${esc(p.name)}" data-pf="name" data-i="${i}" ${dis}></td><td>${ROLES.map(r=>`<label class="ck" style="display:inline-flex;margin-right:12px"><input type="checkbox" data-pr="${r}" data-i="${i}" ${(p.roles||[]).includes(r)?'checked':''} ${dis||(roleLocked(p,r)?'disabled title="Remote PC can\'t be combined with people roles"':'')}>${r}</label>`).join('')}</td><td>${readOnly?'':`<button class="sm warn" data-delp="${i}">Remove</button>`}</td></tr>`).join('');
+  const stg=cfg.stages.map((s,i)=>`<tr><td><span class="dot" style="--c:${COLORS[i%COLORS.length]}"></span><input value="${esc(s.name)}" data-sf="name" data-i="${i}" ${dis}></td><td><select data-sf="role" data-i="${i}" ${dis}>${ROLES.filter(x=>x!==PCR).map(r=>`<option ${s.role===r?'selected':''}>${r}</option>`).join('')}</select>${stageNeedsPC(s)?' <span class="chip">+ Remote PC</span>':''}</td><td class="num"><input type="number" min="0.25" step="0.25" value="${esc(s.h)}" data-sf="h" data-i="${i}" style="width:90px" ${dis}></td><td style="white-space:nowrap">${readOnly?'':`<button class="sm" data-smv="-1" data-i="${i}" ${i===0?'disabled':''} aria-label="Move up">↑</button> <button class="sm" data-smv="1" data-i="${i}" ${i===cfg.stages.length-1?'disabled':''} aria-label="Move down">↓</button> ${stageNeedsPC(s)?'':`<button class="sm warn" data-sdel="${i}">Remove</button>`}`}</td></tr>`).join('');
+  const st=cfg.set,dn=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  return`<h2 style="margin-top:0">Team</h2><p class="note">A person can take any step whose role is ticked. Ticking Analyst for the coordinator or QC lead lets them pick up analysis work when they would otherwise be idle. Rows with <b>Remote PC</b> are processing machines: Ortho creation books an analyst and a free PC together.</p>
+  <div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>Roles</th><th></th></tr></thead><tbody>${ppl}</tbody></table></div>
+  ${readOnly?'':'<button class="sm" id="addp" style="margin-top:10px">Add person</button>'}
+  <h2>Standard job steps</h2><p class="note">Enter how long each step takes for a <b>10 MW</b> plant. A job's hours are scaled by its capacity (a 50 MW job gets 5× these hours) and by its Effort ×. Changing these affects new jobs only; existing jobs keep their own hours.</p>
+  <div class="scroll"><table class="stack"><thead><tr><th>Step (in order)</th><th>Done by</th><th class="num">Default hours for 10 MW</th><th></th></tr></thead><tbody>${stg}</tbody></table></div>
+  ${readOnly?'':`<form id="addstage" class="row" style="margin-top:10px"><label style="flex:2 1 200px">New standard step<input name="name" required placeholder="e.g. Thermal image tagging"></label><label>Done by<select name="role">${ROLES.filter(x=>x!==PCR).map(r=>`<option>${r}</option>`).join('')}</select></label><label>Hours for 10 MW<input type="number" name="h" value="1" min="0.25" step="0.25" style="width:100px"></label><label>Insert after<select name="after">${cfg.stages.map((x,i)=>`<option value="${i}" ${i===cfg.stages.length-1?'selected':''}>${esc(x.name)}</option>`).join('')}</select></label><button class="sm pri">Add step</button></form>`}
+  <h2>Working time</h2><div class="row">
+   <label>Day starts<input type="time" value="${esc(st.dayStart)}" data-set="dayStart" ${dis}></label>
+   <label>Productive hours / day<input type="number" min="1" max="16" step="0.5" value="${esc(st.hours)}" data-set="hours" style="width:110px" ${dis}></label>
+   <label>Days shown<input type="number" min="2" max="15" value="${esc(st.horizon)}" data-set="horizon" style="width:90px" ${dis}></label>
+   <label title="Keeps a job's analyst steps with the same analyst unless that delays the step by more than this many hours. 0 = always pick the earliest finish.">Keep job with same analyst if delay ≤ (h)<input type="number" min="0" max="16" step="0.5" value="${esc(st.stick)}" data-set="stick" style="width:110px" ${dis}></label></div>
+  <div class="row" style="margin-top:12px">${dn.map((d,i)=>`<label class="ck"><input type="checkbox" data-wd="${i}" ${st.days.includes(i)?'checked':''} ${dis}>${d}</label>`).join('')}</div>`;
+}
+
+function drawer(id){
+  const{j,t}=findTask(id);const dr=$('#drawer');
+  if(!t){dr.classList.remove('open');openTask=null;return}
+  openTask=id;const r=S.res.get(id),dis=readOnly?'disabled':'';
+  const others=j.tasks.filter(x=>x.id!==id);
+  const cross=jobs.filter(x=>x.id!==j.id).flatMap(x=>x.tasks.map(y=>({id:y.id,l:x.name+' — '+y.name})));
+  const crossDeps=(t.deps||[]).filter(d=>!j.tasks.some(x=>x.id===d)).map(d=>cross.find(c=>c.id===d)).filter(Boolean);
+  dr.innerHTML=`<div class="row" style="justify-content:space-between;align-items:center;margin-bottom:10px"><b class="note">${esc(j.name)}</b><button class="sm" id="dclose">Close</button></div>
+  <h2 style="margin:0 0 4px"><span class="dot" style="--c:${stageColor(t.name)}"></span>${esc(t.name)}</h2>
+  <p class="note" style="margin-top:0">${t.st==='done'?'Done':r?esc(person(r.p)?.name||'')+' · '+esc(when(r.s))+' → '+esc(when(r.e,1)):'Not scheduled'}${r&&r.m?' · on '+esc(person(r.m)?.name||''):''}</p>
+  <label>Hours<input type="number" min="0.25" step="0.25" value="${esc(t.h)}" data-f="h" data-id="${esc(id)}" ${dis}></label>
+  <label>Owner<select data-f="who" data-id="${esc(id)}" ${dis}><option value="">Auto (earliest finish)</option>${humans().filter(p=>(p.roles||[]).includes(t.role)).map(p=>`<option value="${esc(p.id)}" ${t.who===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select></label>
+  ${needsPC(t)?`<label>Remote PC<select data-f="mach" data-id="${esc(id)}" ${dis}><option value="">Auto (first free PC)</option>${machines().map(m=>`<option value="${esc(m.id)}" ${t.mach===m.id?'selected':''}>${esc(m.name)}</option>`).join('')}</select></label>`:''}
+  <label>Status<select data-f="st" data-id="${esc(id)}" ${dis}>${[['todo','To do'],['doing','In progress'],['done','Done']].map(([v,l])=>`<option value="${v}" ${t.st===v?'selected':''}>${l}</option>`).join('')}</select></label>
+  <p style="margin:6px 0;font-weight:500">Can start after</p>
+  ${others.map(o=>`<label class="ck" style="margin-bottom:6px"><input type="checkbox" data-dep="${esc(o.id)}" data-id="${esc(id)}" ${(t.deps||[]).includes(o.id)?'checked':''} ${dis}>${esc(o.name)}</label>`).join('')||'<p class="note">No other steps in this job.</p>'}
+  ${crossDeps.map(c=>`<label class="ck" style="margin-bottom:6px"><input type="checkbox" data-dep="${esc(c.id)}" data-id="${esc(id)}" checked ${dis}>${esc(c.l)}</label>`).join('')}
+  ${readOnly||!cross.length?'':`<label style="margin-top:8px">Also wait for a step in another job<select id="xdep" data-id="${esc(id)}"><option value="">—</option>${cross.map(c=>`<option value="${esc(c.id)}">${esc(c.l)}</option>`).join('')}</select></label>`}
+  ${readOnly?'':`<button class="sm warn" id="deltask" data-id="${esc(id)}" style="margin-top:12px">Delete this step</button>`}`;
+  dr.classList.add('open');
+}
+
+/* ---------- edits ---------- */
+function setTask(id,f,v){
+  const{j,t}=findTask(id);if(!t)return;
+  if(f==='h')t.h=Math.max(.25,+v||1);
+  if(f==='who')t.who=v||'';
+  if(f==='mach')t.mach=v||'';
+  if(f==='st'){
+    if(v==='doing'){const r=S.res.get(id);if(!t.who&&r)t.who=r.p;if(needsPC(t)&&!t.mach&&r&&r.m)t.mach=r.m;t.at=Date.now()}
+    if(v==='done'){const r=S.res.get(id);if(!t.who&&r)t.who=r.p;if(needsPC(t)&&!t.mach&&r&&r.m)t.mach=r.m;t.doneAt=Date.now()}
+    if(v==='todo'){t.at=null}
+    t.st=v;
+  }
+  saveJob(j);render();
+}
+document.addEventListener('click',e=>{
+  const el=e.target.closest('button,[data-go]');if(!el)return;
+  if(el.dataset.go){location.hash=el.dataset.go;return}
+  if(el.dataset.task){drawer(el.dataset.task);return}
+  if(el.dataset.gview){ls.set('pipeline-gview',el.dataset.gview);render();return}
+  if(el.id==='dclose'){$('#drawer').classList.remove('open');openTask=null;return}
+  if(el.dataset.act){setTask(el.dataset.id,'st',el.dataset.act==='start'?'doing':'done');toast(el.dataset.act==='start'?'Started':'Marked done — next step released');return}
+  if(el.dataset.deljob){if(el.dataset.arm){const id=el.dataset.deljob;jobs=jobs.filter(j=>j.id!==id);del('jobs/'+id);render();toast('Job deleted')}else{el.dataset.arm=1;el.textContent='Click again to delete';setTimeout(()=>{if(el.isConnected){delete el.dataset.arm;el.textContent='Delete job'}},3000)}return}
+  if(el.id==='deltask'){const{j,t}=findTask(el.dataset.id);if(!t)return;j.tasks=j.tasks.filter(x=>x!==t);j.tasks.forEach(x=>{if((x.deps||[]).includes(t.id))x.deps=[...new Set(x.deps.filter(d=>d!==t.id).concat(t.deps||[]))]});saveJob(j);openTask=null;$('#drawer').classList.remove('open');render();return}
+  if(el.dataset.smv){const i=+el.dataset.i,j=i+(+el.dataset.smv);if(j<0||j>=cfg.stages.length)return;const a=cfg.stages;[a[i],a[j]]=[a[j],a[i]];saveCfg();render();return}
+  if(el.dataset.sdel!=null){if(el.dataset.arm){cfg.stages.splice(+el.dataset.sdel,1);saveCfg();render();toast('Step removed from the standard flow')}else{el.dataset.arm=1;el.textContent='Confirm';setTimeout(()=>{if(el.isConnected){delete el.dataset.arm;el.textContent='Remove'}},3000)}return}
+  if(el.id==='addp'){cfg.people.push({id:uid('p'),name:'New person',roles:['Analyst']});saveCfg();render();return}
+  if(el.dataset.delp!=null){const i=+el.dataset.delp,p=cfg.people[i];cfg.people.splice(i,1);jobs.forEach(j=>{let ch=false;j.tasks.forEach(t=>{if(t.who===p.id&&t.st!=='done'){t.who='';ch=true}if(t.mach===p.id&&t.st!=='done'){t.mach='';ch=true}});if(ch)saveJob(j)});saveCfg();render();return}
+  if(el.id==='copyme'){const me=ls.get('pipeline-me')||cfg.people[0]?.id;const lines=[...S.res.values()].filter(r=>r.p===me||r.m===me).sort((a,b)=>a.s-b.s).map(r=>`• ${when(r.s)}–${clk(r.e,1).hm}  ${r.t.job.name} — ${r.t.name}${r.m?' ('+(r.m===me?person(r.p)?.name:person(r.m)?.name)+')':''}`);const txt=`${person(me)?.name||''} — plan\n`+lines.join('\n');const fb=()=>{const ta=document.createElement('textarea');ta.value=txt;document.body.appendChild(ta);ta.select();let ok=false;try{ok=document.execCommand('copy')}catch(x){}ta.remove();toast(ok?'Copied — paste into a Teams chat':'Copy was blocked')};(navigator.clipboard?navigator.clipboard.writeText(txt).then(()=>toast('Copied — paste into a Teams chat'),fb):fb());return}
+  if(el.id==='signin'){connect(true);return}
+});
+document.addEventListener('change',e=>{
+  const el=e.target,d=el.dataset;
+  if(el.id==='me'){ls.set('pipeline-me',el.value);render();return}
+  if(d.f){setTask(d.id,d.f,el.value);return}
+  if(d.jmw){const j=jobs.find(x=>x.id===d.jmw);if(!j)return;const old=j.mw,nw=el.value===''?null:Math.max(0,+el.value);j.mw=nw;if(nw&&nw!==old){const mult=j.mult||1;j.tasks.forEach(t=>{if(t.st==='done')return;if(old){t.h=Math.max(.25,Math.round(t.h*nw/old*4)/4)}else{const st=cfg.stages.find(x=>x.name===t.name);if(st)t.h=Math.max(.25,Math.round(st.h*mult*nw/10*4)/4)}});toast('Unfinished steps rescaled to '+nw+' MW')}saveJob(j);render();return}
+  if(d.dep){const{j,t}=findTask(d.id);t.deps=t.deps||[];t.deps=el.checked?[...new Set(t.deps.concat(d.dep))]:t.deps.filter(x=>x!==d.dep);saveJob(j);render();return}
+  if(el.id==='xdep'&&el.value){const{j,t}=findTask(d.id);t.deps=[...new Set((t.deps||[]).concat(el.value))];saveJob(j);render();return}
+  if(d.pf){cfg.people[+d.i].name=el.value.trim()||'Unnamed';saveCfg();render();return}
+  if(d.pr){const p=cfg.people[+d.i];if(el.checked&&roleLocked(p,d.pr)){el.checked=false;return}p.roles=el.checked?[...new Set((p.roles||[]).concat(d.pr))]:(p.roles||[]).filter(r=>r!==d.pr);saveCfg();render();return}
+  if(d.sf){const s=cfg.stages[+d.i];s[d.sf]=d.sf==='h'?Math.max(.25,+el.value||1):el.value;saveCfg();render();return}
+  if(d.set){const k=d.set;cfg.set[k]=k==='dayStart'?(el.value||'09:30'):Math.max(k==='stick'?0:1,+el.value||0);saveCfg();render();return}
+  if(d.wd!=null){const i=+d.wd;cfg.set.days=el.checked?[...new Set(cfg.set.days.concat(i))].sort():cfg.set.days.filter(x=>x!==i);if(!cfg.set.days.length){cfg.set.days=[1];toast('At least one working day is needed')}saveCfg();render();return}
+});
+document.addEventListener('submit',e=>{
+  e.preventDefault();const f=e.target,fd=new FormData(f);
+  if(f.id==='newjob'){
+    const id=uid('j'),mwv=fd.get('mw')?Math.max(0,+fd.get('mw')):null,m=Math.max(.25,+fd.get('mult')||1)*(mwv?mwv/10:1);let prev=null;
+    const tasks=cfg.stages.map(s=>{const t={id:id+'-'+s.k,name:s.name,role:s.role,h:Math.max(.25,Math.round(s.h*m*4)/4),deps:prev?[prev]:[],who:'',st:'todo',pc:stageNeedsPC(s),mach:''};prev=t.id;return t});
+    const j={id,name:String(fd.get('name')).trim(),site:String(fd.get('site')||'').trim(),pr:fd.get('pr'),due:fd.get('due')||'',mw:mwv,mult:Math.max(.25,+fd.get('mult')||1),c:Date.now(),tasks};
+    jobs.push(j);saveJob(j);f.reset();render();toast('Job added and scheduled');return;
+  }
+  if(f.id==='addstage'){const name=String(fd.get('name')).trim();if(!name)return;if(cfg.stages.some(x=>x.name===name)){toast('A step with that name already exists');return}cfg.stages.splice((+fd.get('after'))+1,0,{k:uid('s'),name,role:fd.get('role'),h:Math.max(.25,+fd.get('h')||1),pc:false});saveCfg();render();toast('Added to the standard flow — new jobs will include it');return}
+  if(f.classList.contains('addtask')){
+    const j=jobs.find(x=>x.id===f.dataset.job);if(!j)return;const after=fd.get('after');
+    const t={id:uid(j.id+'-x'),name:String(fd.get('name')).trim(),role:fd.get('role'),h:Math.max(.25,+fd.get('h')||1),deps:after?[after]:[],who:'',st:'todo'};
+    const i=j.tasks.findIndex(x=>x.id===after);
+    j.tasks.forEach(x=>{if((x.deps||[]).includes(after)){x.deps=x.deps.filter(d=>d!==after).concat(t.id)}});
+    j.tasks.splice(i+1,0,t);saveJob(j);render();toast('Step added');
+  }
+});
+addEventListener('hashchange',render);
+addEventListener('keydown',e=>{if(e.key==='Escape'&&openTask){$('#drawer').classList.remove('open');openTask=null}});
+setInterval(()=>{if(!document.querySelector('input:focus,select:focus'))render()},5*60*1000);
+
+/* ---------- boot ---------- */
+function screen(html){$('#view').innerHTML=`<div class="empty">${html}</div>`;$('#mode').textContent=''}
+function applyTheme(t){document.documentElement.dataset.theme=(t==='dark'||t==='contrast')?'dark':'light'}
+async function pull(){
+  if(!db||pending)return;
+  try{const r=await Store.load();if(pending)return;
+    jobs=r.jobs;cfg=r.cfg?{people:r.cfg.people||clone(DEF.people),stages:r.cfg.stages||clone(DEF.stages),set:Object.assign(clone(DEF.set),r.cfg.set)}:clone(DEF);
+    if(!document.querySelector('main input:focus,main select:focus,#drawer input:focus,#drawer select:focus'))render();
+  }catch(e){if(e&&e.needSignIn){db=null;screen('<p>Your sign-in expired.</p><button class="pri" id="signin">Sign in with Microsoft</button>')}}
+}
+async function connect(interactive){
+  screen('Connecting to SharePoint…');
+  try{
+    await Store.connect(interactive);db=true;
+    const r=await Store.load();
+    jobs=r.jobs;cfg=r.cfg?{people:r.cfg.people||clone(DEF.people),stages:r.cfg.stages||clone(DEF.stages),set:Object.assign(clone(DEF.set),r.cfg.set)}:clone(DEF);
+    if(!r.cfg)saveCfg();
+    render();
+    if(!connect.timer){connect.timer=setInterval(pull,Math.max(10,(window.PIPELINE_CONFIG||{}).refreshSeconds||20)*1000);addEventListener('focus',pull)}
+  }catch(e){
+    if(e&&e.needSignIn)screen('<p>Sign in with your Hornbill Microsoft account to see the team pipeline.</p><button class="pri" id="signin">Sign in with Microsoft</button>');
+    else screen(`<p>Couldn't connect: ${esc(e&&e.message||e)}</p><button class="pri" id="signin">Try again</button>`);
+  }
+}
+(async()=>{
+  try{await Store.init()}catch(e){screen(esc(e.message||e));return}
+  const ctx=Store.teamsContext;
+  if(ctx&&ctx.app){applyTheme(ctx.app.theme);try{microsoftTeams.app.registerOnThemeChangeHandler(applyTheme)}catch(e){}}
+  connect(false);
+})();
+}
+</script>
+</body>
+</html>
