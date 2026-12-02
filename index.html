@@ -215,10 +215,8 @@ function lane(items,gaps,T,now,N,H,free){
   const blocks=items.map(it=>{const r=it.r,t=r.t,e=Math.min(r.e,T),c=stageColor(t.name);return`<button class="blk ${t.st==='doing'?'doing':''}" style="left:${pc(r.s)};width:calc(${pc(e-r.s)} - 2px);background:${c};color:${c}" data-task="${esc(t.id)}" title="${esc(t.job.name+' — '+t.name+' · '+(person(r.p)?.name||'')+(r.m?' on '+(person(r.m)?.name||''):'')+' · '+when(r.s)+'–'+clk(r.e,1).hm)}"><b style="color:#fff">${esc(it.top)}</b><i style="color:#fff">${esc(it.sub)}</i></button>`}).join('');
   return`<div class="lane" style="--hw:calc(100% / ${T})">${seps}${fr}${gapEl}${blocks}<div class="now" style="left:${pc(now)}" title="Now"></div></div>`;
 }
-const RANGES=[['2d','Next 2 days'],['1w','Next week'],['2w','Next 2 weeks']];
-function horizonDays(){const r=ls.get('pipeline-range')||'1w';if(r==='2d')return 2;const cal=r==='2w'?14:7;const d=new Date();d.setHours(0,0,0,0);let n=0;for(let i=0;i<cal;i++){if(isWork(d))n++;d.setDate(d.getDate()+1)}return Math.max(1,n)}
 function vSchedule(){
-  const H=cfg.set.hours,N=horizonDays(),T=H*N,now=S.now;
+  const H=cfg.set.hours,N=cfg.set.horizon,T=H*N,now=S.now;
   if(!jobs.length)return`<div class="empty"><p>No jobs yet. Add a job and its seven steps will be scheduled across the team automatically.</p><button class="pri" data-go="jobs">Add the first job</button></div>`;
   const gv=ls.get('pipeline-gview')==='job'?'job':'person';
   const all=[...S.res.values()];
@@ -250,11 +248,9 @@ function vSchedule(){
   const lastEnd=Math.max(0,...all.map(r=>r.e));
   const cap=humans().length*(T-now);
   const active=jobs.filter(j=>j.tasks.some(t=>t.st!=='done')).length;
-  const head=`<div class="grow" style="border:0"><div></div><div class="dhead">${WD.slice(0,N).map(d=>`<div style="width:${100/N}%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(dayName(d,N>7))}</div>`).join('')}</div></div>`;
+  const head=`<div class="grow" style="border:0"><div></div><div class="dhead">${WD.slice(0,N).map(d=>`<div style="width:${100/N}%">${esc(dayName(d))}</div>`).join('')}</div></div>`;
   const warn=S.unsched.length?`<p class="note" style="color:var(--idle)">${S.unsched.length} task(s) can't be scheduled — no one has the needed role, or the dependencies loop. Check Team &amp; settings.</p>`:'';
   const k2=gv==='job'?`<div class="kpi"><b style="color:${wait>0?'var(--idle)':'inherit'}">${hrs(wait)}</b><span>jobs waiting for a free person</span></div>`:`<div class="kpi"><b style="color:${tg>0?'var(--idle)':'inherit'}">${hrs(tg)}</b><span>idle gaps (waiting on upstream)</span></div>`;
-  const rg=ls.get('pipeline-range')||'1w';
-  const rseg=`<div class="seg" role="group" aria-label="Time period">${RANGES.map(([k,l])=>`<button data-range="${k}" class="${rg===k?'on':''}" aria-pressed="${rg===k}">${l}</button>`).join('')}</div>`;
   const seg=`<div class="seg" role="group" aria-label="Group schedule by"><button data-gview="person" class="${gv==='person'?'on':''}" aria-pressed="${gv==='person'}">By person</button><button data-gview="job" class="${gv==='job'?'on':''}" aria-pressed="${gv==='job'}">By job</button></div>`;
   const tip=gv==='job'?'Each row is one job, with every step labelled by who does it. Hatched gaps are where the job sits waiting for someone to free up; to shorten them, raise the job\'s priority or let more people take that role.':'Click any block to change its owner, duration, status or dependencies. The plan re-optimises on every change: each step goes to whoever with the right role can finish it earliest, and short tasks are slotted into gaps.';
   return`<div class="kpis">
@@ -262,7 +258,7 @@ function vSchedule(){
     ${k2}
     <div class="kpi"><b>${active}</b><span>jobs in progress</span></div>
     <div class="kpi"><b>${lastEnd?esc(when(lastEnd,1)):'—'}</b><span>all current work done</span></div></div>
-  ${warn}<div class="row" style="gap:12px;align-items:center">${seg}${rseg}</div><div class="scroll"><div class="gantt" style="min-width:${Math.max(880,170+N*(N>7?120:150))}px">${head}${rows}</div></div>
+  ${warn}${seg}<div class="scroll"><div class="gantt">${head}${rows}</div></div>
   <div class="legend">${cfg.stages.map((s,i)=>`<span style="--c:${COLORS[i%COLORS.length]}">${esc(s.name)}</span>`).join('')}<span style="--c:repeating-linear-gradient(135deg,var(--idle) 0 2px,transparent 2px 4px)">${gv==='job'?'Waiting':'Idle gap'}</span></div>
   <p class="note">${tip}</p>`;
 }
@@ -333,6 +329,7 @@ function vTeam(){
   <h2>Working time</h2><div class="row">
    <label>Day starts<input type="time" value="${esc(st.dayStart)}" data-set="dayStart" ${dis}></label>
    <label>Productive hours / day<input type="number" min="1" max="16" step="0.5" value="${esc(st.hours)}" data-set="hours" style="width:110px" ${dis}></label>
+   <label>Days shown<input type="number" min="2" max="15" value="${esc(st.horizon)}" data-set="horizon" style="width:90px" ${dis}></label>
    <label title="Keeps a job's analyst steps with the same analyst unless that delays the step by more than this many hours. 0 = always pick the earliest finish.">Keep job with same analyst if delay ≤ (h)<input type="number" min="0" max="16" step="0.5" value="${esc(st.stick)}" data-set="stick" style="width:110px" ${dis}></label></div>
   <div class="row" style="margin-top:12px">${dn.map((d,i)=>`<label class="ck"><input type="checkbox" data-wd="${i}" ${st.days.includes(i)?'checked':''} ${dis}>${d}</label>`).join('')}</div>`;
 }
@@ -377,7 +374,6 @@ document.addEventListener('click',e=>{
   const el=e.target.closest('button,[data-go]');if(!el)return;
   if(el.dataset.go){location.hash=el.dataset.go;return}
   if(el.dataset.task){drawer(el.dataset.task);return}
-  if(el.dataset.range){ls.set('pipeline-range',el.dataset.range);render();return}
   if(el.dataset.gview){ls.set('pipeline-gview',el.dataset.gview);render();return}
   if(el.id==='dclose'){$('#drawer').classList.remove('open');openTask=null;return}
   if(el.dataset.act){setTask(el.dataset.id,'st',el.dataset.act==='start'?'doing':'done');toast(el.dataset.act==='start'?'Started':'Marked done — next step released');return}
